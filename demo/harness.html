@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Test harness: Second Look</title>
+<meta name="description" content="Edit the integration code, run it, and check speed and cleanup in your own browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' y='4' width='4' height='8' fill='%2335b89f'/%3E%3Crect x='9' y='4' width='4' height='8' fill='%23f0695f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'</script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="/">Second Look</a>
+    <nav aria-label="Pages" class="push"><a href="/lab">Chaos Lab</a><a href="/harness" aria-current="page">Test harness</a></nav>
+  </header>
+  <main class="page">
+    <h1>Wire it up yourself</h1>
+    <p class="lede">This page only uses the published file and the public functions. Edit the code and run it.</p>
+
+    <div class="pair">
+      <div>
+        <label for="code">Integration code</label>
+        <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        <div class="controls"><button class="main" id="run">Run</button><button id="destroy">Call destroy()</button><button id="reset">Reset code</button></div>
+        <p id="message" role="status"></p>
+      </div>
+      <div class="box" id="chart"></div>
+    </div>
+
+    <h2>Checks, run in this browser</h2>
+    <p>Cleanup is counted by wrapping the browser&rsquo;s own functions, not by asking the library.</p>
+    <div class="controls"><button class="main" id="checks">Run all checks</button></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Check</th><th>Result</th><th class="num">Measured</th></tr></thead>
+      <tbody id="results"></tbody>
+    </table></div>
+    <div class="box" id="bench"></div>
+
+    <h2>Without a module loader</h2>
+    <pre>&lt;script src="/lib/second-look.global.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  const chart = SecondLook.createChart(document.querySelector('#chart'))
+&lt;/script&gt;</pre>
+
+    <h2>Inside a WebView or iframe</h2>
+    <p><a href="/embed?symbol=BTC/USD&amp;interval=5m">/embed</a> shows only the chart. It accepts <code>setInterval</code>, <code>select</code> and <code>destroy</code> by <code>postMessage</code>, and reports the selected candle back the same way.</p>
+  </main>
+  <script type="module" src="/harness.js"></script>
+</body>
+</html>

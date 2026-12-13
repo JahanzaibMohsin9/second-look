@@ -1,0 +1,74 @@
+# What I tried, what I rejected, and why
+
+## Choosing the features
+
+TradingView already has indicators, drawing tools, replay, alerts and volume tools. Copying a few of them in seven hours would produce a weaker TradingView. I looked for questions that its charts cannot answer.
+
+| Idea | Decision | Reason |
+|---|---|---|
+| Shift the Clock | Built | Session start can be changed in some tools, but none show every alignment of one candle and how often they disagree |
+| As seen at the close | Built | Replay shows today's corrected history. It cannot show what you were actually looking at |
+| Fragile candles on the whole chart | Built | It turns a curiosity about one candle into something you notice without looking for it |
+| What changed while you were away | Built | It needs no extra data, because the record for As seen already has the answer |
+| Drawing tools, indicator set | Rejected | Already done well elsewhere, and a lot of code |
+| Switching interval automatically when zooming | Rejected | It changes what a candle means without being asked |
+| Hiding price spikes | Rejected | A chart should not decide which prices were real |
+| Prediction or AI commentary | Rejected | Nothing in the data supports it |
+
+I checked the main idea on real data before building it. In 24 hours of BTC/USD, 19 of 94 fifteen-minute candles changed direction when the clock moved by one minute, and 72 of 94 changed for at least one starting minute.
+
+Then I checked whether that means anything about the market. It mostly does not: random prices give almost the same share. The app and the README say so.
+
+## Data rules
+
+**Merge rules instead of a list of seen messages.** The usual way to handle duplicates is to remember message ids. That list grows, or it is trimmed and then misses some. Here a price is merged so that order and repetition cannot matter: the open belongs to the smallest `(time, epoch, seq)`, the close to the largest, and high and low are a maximum and a minimum. Nothing has to be remembered beyond two keys per unfinished minute. A test runs 1,000 damaged feeds against a separate calculation.
+
+**Two quotes with the same price are not duplicates.** The feed repeats prices often. Dropping equal ones breaks the sequence A, B, A, where the last A is the close.
+
+**Longer candles are rebuilt from minutes, not updated in place.** Updating in place is faster but wrong. When a correction lowers a minute's high, the hour's high has to be able to come down again. Only candles from the changed minute onwards are rebuilt.
+
+**Prices are whole numbers of the smallest unit.** Comparing 0.1 + 0.2 with 0.3 is not a good basis for calling a candle flat.
+
+**Unexplained gaps stay visible.** Many charts close gaps up. I fold time only when the host declares a closure, because a gap nobody can explain is information.
+
+## Live feed
+
+Measured on the real feed before writing the relay:
+
+- Live messages carry a time rounded to the minute and no sequence number. Order within a minute is only known on arrival, so the relay numbers messages.
+- There is about one price per second. Highs and lows built from them are approximations, so the published one-minute bar replaces them when it appears, usually within a minute.
+
+**Reconnecting.** History arrives with a position in the event log, and the socket continues from there. The position is set slightly early, so some messages arrive twice. That is safe because of the merge rules, and it removes the race between "history loaded" and "socket opened".
+
+**A quiet feed is not called broken.** The page shows how old the last price is. Silence alone does not prove a fault.
+
+## Drawing
+
+**Canvas 2D, not WebGL or SVG.** SVG needs an element per candle, and puts prices into the page. WebGL is faster than needed here and harder to port, and text needs a second system. Canvas draws a busy frame in about a millisecond.
+
+**Two canvases.** Moving the crosshair redraws only the top one.
+
+**The core returns drawing operations.** I first considered an interface with methods such as `drawLine`. A list is easier: it can be tested without a browser, saved as a file and painted by Flutter. That is how the Flutter pictures in this repository were made.
+
+**One frame per screen refresh at most.** Any number of messages between two frames costs one drawing. When nothing changes, nothing runs.
+
+**The price axis does not react to every tick.** It grows at once when a candle would be cut off, and shrinks only when the data fills less than 55% of the height.
+
+**Resizing paints in the same step.** Changing a canvas's size clears it. Waiting for the next frame would show one empty frame.
+
+## Cleanup
+
+Every listener, frame request, timer and observer is created through one small class, `Resources`. `destroy()` releases them together, so a new feature cannot forget its own. The harness does not trust that class: it wraps the browser's functions and counts for itself.
+
+## What review and testing changed
+
+- Marks for "changed after the close" first appeared on almost every candle, because published bars nearly always differ slightly from live ones. A mark now needs a different direction, a missing minute, or a price off by more than a tenth of the candle's height.
+- Those marks were one frame late, so a quiet chart never showed them. A test covers it.
+- Destroying the chart from inside one of its own events could crash the frame being built.
+- If the record behind As seen expired while it was open, the chart silently showed current data. It now leaves that view.
+
+## Next
+
+- Port gestures and layout to Dart. The rules are in one file, `src/core/model.ts`.
+- Keep the As seen record on the server, so that it survives a reload.
+- Pre- and post-market hours for stocks.

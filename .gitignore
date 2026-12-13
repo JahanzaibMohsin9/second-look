@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.next/
+*.log
+
+public/
+.dart_tool/
+build/
+.deploy.tgz
+.claude/
+PLAN.md

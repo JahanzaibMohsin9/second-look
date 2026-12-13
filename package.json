@@ -1,0 +1,43 @@
+{
+  "name": "second-look",
+  "version": "0.1.0",
+  "description": "A small, dependency-free charting library for checking what a candle really tells you.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/second-look.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/second-look.js"
+    },
+    "./core": {
+      "types": "./dist/types/core/index.d.ts",
+      "import": "./dist/second-look.core.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "tsc -p tsconfig.core.json && tsc -p tsconfig.json",
+    "build": "node scripts/build.mjs",
+    "start": "node server/relay.mjs",
+    "dev": "node scripts/build.mjs && node server/relay.mjs"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  },
+  "optionalDependencies": {
+    "ws": "^8.23.2"
+  }
+}

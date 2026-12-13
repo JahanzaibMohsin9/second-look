@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chaos Lab: Second Look</title>
+<meta name="description" content="Break the feed on purpose and see whether the chart still ends up correct.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' y='4' width='4' height='8' fill='%2335b89f'/%3E%3Crect x='9' y='4' width='4' height='8' fill='%23f0695f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'</script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="/">Second Look</a>
+    <nav aria-label="Pages" class="push"><a href="/lab" aria-current="page">Chaos Lab</a><a href="/harness">Test harness</a></nav>
+  </header>
+  <main class="page">
+    <h1>Break the feed and see what survives</h1>
+    <p class="lede">Both charts watch the same simulated market. The right one receives it through a faulty connection.</p>
+
+    <div class="controls" id="faults" role="group" aria-label="Faults"></div>
+    <div class="controls">
+      <button id="run" class="main">Run again</button>
+      <button id="repair" disabled>Repair from history</button>
+      <button id="seed">New market</button>
+    </div>
+
+    <div class="verdict" role="status"><strong id="verdict">Starting</strong><p id="reason"></p></div>
+
+    <div class="pair">
+      <figure><figcaption><strong>Perfect connection</strong><span id="clean-count"></span></figcaption><div class="box" id="clean"></div></figure>
+      <figure><figcaption><strong>Faulty connection</strong><span id="faulty-count"></span></figcaption><div class="box" id="faulty"></div></figure>
+    </div>
+
+    <h2>What the library can and cannot fix</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Fault</th><th>What happens</th><th>Fixed by</th></tr></thead>
+      <tbody>
+        <tr><td>Repeated messages</td><td>No effect. A message that arrives twice changes nothing the second time.</td><td>The library</td></tr>
+        <tr><td>Wrong order</td><td>The open and close follow the sender&rsquo;s numbering, not the order of arrival.</td><td>The library</td></tr>
+        <tr><td>Late correction</td><td>The published bar replaces the one built from live prices. An older version cannot overwrite it.</td><td>The library</td></tr>
+        <tr><td>Lost messages</td><td>Highs, lows or closes can be wrong. The chart cannot know which.</td><td>Published bars</td></tr>
+        <tr><td>Disconnect</td><td>The gap keeps its width and is marked. Nothing is drawn across it.</td><td>Published bars</td></tr>
+      </tbody>
+    </table></div>
+    <p>The comparison uses a separate calculation that shares no code with the library. It reads the complete list of trades, which the faulty chart never sees.</p>
+  </main>
+  <script type="module" src="/lab.js"></script>
+</body>
+</html>

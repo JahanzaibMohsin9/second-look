@@ -1,0 +1,125 @@
+:root {
+  color-scheme: dark;
+  --bg: #111315;
+  --raised: #181b1e;
+  --line: #2b2f35;
+  --ink: #e9e6df;
+  --soft: #a3a8b0;
+  --up: #35b89f;
+  --down: #f0695f;
+  --amber: #e8b04b;
+  --radius: 8px;
+  font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #fbfaf7;
+  --raised: #ffffff;
+  --line: #dcd8ce;
+  --ink: #1d1f22;
+  --soft: #5d6167;
+  --up: #12806d;
+  --down: #c9403a;
+  --amber: #96600a;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); }
+a { color: inherit; text-underline-offset: 3px; }
+h1, h2, h3, p { margin: 0; text-wrap: pretty; }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+button, select {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover, select:hover { background: var(--raised); border-color: var(--soft); }
+button:disabled { color: var(--soft); cursor: default; background: transparent; border-color: var(--line); }
+button[aria-pressed='true'] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+button.main { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 600; }
+button.main:hover { opacity: .88; }
+select { background: var(--bg); padding-right: 6px; }
+@media (pointer: coarse) { button, select { min-height: 42px; } }
+
+.group { display: inline-flex; }
+.group button { border-radius: 0; margin-left: -1px; }
+.group button:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
+.group button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+
+/* main page: the chart takes whatever the bars leave */
+.app { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; height: 100dvh; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.bar .push { margin-left: auto; }
+.brand { font-weight: 650; text-decoration: none; margin-right: 4px; }
+.bar nav { display: flex; gap: 14px; }
+.bar nav a { color: var(--soft); text-decoration: none; }
+.bar nav a:hover, .bar nav a[aria-current] { color: var(--ink); }
+.status { display: inline-flex; align-items: center; gap: 7px; color: var(--soft); min-width: 13ch; border-color: transparent; padding: 0 8px; }
+.status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--soft); }
+.status[data-link='live']::before { background: var(--up); }
+.status[data-link='waiting']::before, .status[data-link='paused']::before { background: var(--amber); }
+.status[data-link='failed']::before { background: var(--down); }
+.stage { position: relative; min-height: 0; }
+.stage > .chart { position: absolute; inset: 0; }
+.float { position: absolute; right: 84px; bottom: 40px; background: var(--raised); }
+.notice {
+  position: absolute; inset: 12px 12px auto; width: fit-content; max-width: min(560px, 100% - 24px); margin: 0 auto;
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 10px 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised);
+}
+.notice button { flex: none; }
+
+/* inspector: fixed height on desktop so opening it never resizes the chart twice */
+.inspect { border-top: 1px solid var(--line); padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 20px; align-items: center; min-height: 92px; }
+.inspect h2 { font-size: 15px; font-weight: 600; }
+.inspect p { color: var(--soft); max-width: 78ch; }
+.inspect .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.up { color: var(--up); }
+.down { color: var(--down); }
+.late { color: var(--amber); }
+.hold { touch-action: none; user-select: none; -webkit-user-select: none; }
+
+@media (max-width: 720px) {
+  .bar { gap: 8px; padding: 8px; }
+  .bar .push { margin-left: 0; }
+  .app .bar #theme { order: 1; margin-left: auto; }
+  .app .bar .brand, .app .bar #symbol { order: 0; }
+  .app .bar .group, .app .bar #fragile { order: 2; }
+  .app .bar .status { order: 3; padding-left: 0; }
+  .app .bar nav { order: 4; margin-left: auto; }
+  .group button { padding: 0 11px; }
+  .inspect { grid-template-columns: minmax(0, 1fr); padding: 10px 12px; min-height: 148px; align-content: start; }
+  .inspect .actions { justify-content: flex-start; }
+  .float { right: 76px; }
+}
+
+/* document pages */
+.page { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
+.page > * + * { margin-top: 20px; }
+.page h1 { font-size: 26px; line-height: 1.2; font-weight: 650; }
+.page h2 { font-size: 18px; font-weight: 600; margin-top: 36px; }
+.page p, .page li { max-width: 72ch; }
+.lede { color: var(--soft); font-size: 16px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+.pair figure { margin: 0; }
+.pair figcaption { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 6px; color: var(--soft); }
+.pair figcaption strong { color: var(--ink); font-weight: 600; }
+.box { height: 320px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.verdict { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--soft); }
+td.num, th.num { text-align: right; }
+code, pre { font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+pre { margin: 0; padding: 14px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
+textarea { width: 100%; min-height: 220px; padding: 12px; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }

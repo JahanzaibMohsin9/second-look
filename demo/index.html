@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Second Look: check what a candle really tells you</title>
+<meta name="description" content="A small charting library that shows how much of a candle came from the market and how much came from the way it was drawn.">
+<meta name="theme-color" content="#111315">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' y='4' width='4' height='8' fill='%2335b89f'/%3E%3Crect x='9' y='4' width='4' height='8' fill='%23f0695f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'</script>
+</head>
+<body class="app">
+  <header class="bar">
+    <a class="brand" href="/">Second Look</a>
+    <select id="symbol" aria-label="Instrument"></select>
+    <div class="group" id="intervals" role="group" aria-label="Candle length"></div>
+    <button id="fragile" aria-pressed="false" title="Hollow out candles that change colour when the clock starts at another minute">Fragile candles</button>
+    <button class="status push" id="status" data-link="loading" title="Cut the live connection to see how the chart recovers">Loading</button>
+    <button id="theme" aria-label="Switch between light and dark">Theme</button>
+    <nav aria-label="Pages">
+      <a href="/lab">Chaos Lab</a>
+      <a href="/harness">Test harness</a>
+    </nav>
+  </header>
+
+  <main class="stage">
+    <div class="chart" id="chart"></div>
+    <div class="notice" id="notice" role="status" hidden><span id="notice-text"></span><button id="notice-close">Close</button></div>
+    <button class="float" id="latest" hidden>Go to latest</button>
+  </main>
+
+  <section class="inspect" aria-label="Selected candle">
+    <div>
+      <h2 id="title">Pick a candle to check it</h2>
+      <p id="detail">Click any candle, or open a real one that turns from red to green when the clock moves by one minute.</p>
+    </div>
+    <div class="actions" id="actions"></div>
+  </section>
+
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

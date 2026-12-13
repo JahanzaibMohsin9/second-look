@@ -226,7 +226,7 @@ async function openExample(): Promise<void> {
     replayNow = EXAMPLE + 135 * M
     handle = chart.setSeries({ id: 'BTC/USD example', precision: history.precision })
     handle.setHistory(example.bars)
-    setStatus('paused', 'Recorded 12 December 2026')
+    setStatus('paused', 'Recorded 12 Dec 2026')
     chart.select(EXAMPLE)
     await painted()
     openClock()

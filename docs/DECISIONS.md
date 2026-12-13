@@ -2,7 +2,7 @@
 
 ## Choosing the features
 
-TradingView already has indicators, drawing tools, replay, alerts and volume tools. Copying a few of them in seven hours would produce a weaker TradingView. I looked for questions that its charts cannot answer.
+TradingView already has indicators, drawing tools, replay, alerts and volume tools. Copying a few of them in seven hours would produce a weaker TradingView. I looked for questions that its charts cannot answer, and measured how six existing tools treat a damaged feed. The results are in [RESEARCH.md](RESEARCH.md).
 
 | Idea | Decision | Reason |
 |---|---|---|
@@ -10,6 +10,7 @@ TradingView already has indicators, drawing tools, replay, alerts and volume too
 | As seen at the close | Built | Replay shows today's corrected history. It cannot show what you were actually looking at |
 | Fragile candles on the whole chart | Built | It turns a curiosity about one candle into something you notice without looking for it |
 | What changed while you were away | Built | It needs no extra data, because the record for As seen already has the answer |
+| Volume bars | Left out | The crypto history of this feed has no volume. Where it exists, for stocks, the readout shows it |
 | Drawing tools, indicator set | Rejected | Already done well elsewhere, and a lot of code |
 | Switching interval automatically when zooming | Rejected | It changes what a candle means without being asked |
 | Hiding price spikes | Rejected | A chart should not decide which prices were real |

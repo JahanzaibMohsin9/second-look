@@ -46,6 +46,12 @@ It also does the expected work: live updates, pan, zoom, pinch, crosshair, price
 </script>
 ```
 
+In another page or a WebView, without any code:
+
+```html
+<iframe src="https://jahan-charts.duckdns.org/embed?symbol=BTC/USD&interval=15m&theme=dark" width="600" height="360"></iframe>
+```
+
 You supply one-minute bars. Longer candles are built from them. Times are UTC milliseconds, and passing seconds raises an error that says so. Without a module loader, use `second-look.global.js` and `SecondLook.createChart`.
 
 [The test harness](https://jahan-charts.duckdns.org/harness) has an editable version of this code. The full interface is at the top of [`src/web/chart.ts`](src/web/chart.ts).
@@ -108,7 +114,7 @@ chart.dispose();
 
 Not in the Flutter version: the Chaos Lab, the harness page, and spoken descriptions of single candles.
 
-Reasons and rejected ideas are in [docs/DECISIONS.md](docs/DECISIONS.md).
+Reasons and rejected ideas are in [docs/DECISIONS.md](docs/DECISIONS.md). How TradingView's library, Highcharts, ECharts, amCharts, uPlot and D3 treat the same damaged feed is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
 ## Run it
 
@@ -133,7 +139,7 @@ cd example && flutter test && flutter run   # 4 tests, then the live app
 
 ## Measured
 
-On a Windows desktop in Chromium. Run the same checks on [the harness page](https://jahan-charts.duckdns.org/harness) to get your own numbers.
+On a Windows desktop in Chromium. Run the same checks on [the harness page](https://jahan-charts.duckdns.org/harness) to get your own numbers. All seven also pass in Firefox and in WebKit, the engine of Safari (both driven by Playwright on Windows).
 
 | Check | Result |
 |---|---|
@@ -149,4 +155,4 @@ On a Windows desktop in Chromium. Run the same checks on [the harness page](http
 - **As seen starts when the page opens** and keeps a bounded record in memory. It is lost on reload.
 - **Data in a browser can be copied.** The API key stays on the server, prices are not stored in globals or in the page, and only visible candles are drawn. Anyone can still read the network traffic of their own browser. Controlling that takes accounts and limits on the server.
 - The live feed sends about one price per second, rounded to the minute, without its own sequence number. The relay numbers messages in order of arrival.
-- US stocks show regular hours only.
+- US stocks show regular hours only. Longer candles start on round UTC times, while TradingView counts from the session open, so one-hour stock candles differ from theirs.

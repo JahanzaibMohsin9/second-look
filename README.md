@@ -5,7 +5,7 @@ A small candlestick chart library, written from scratch, that answers one extra 
 **Live demo: https://jahan-charts.duckdns.org** (no login)<br>
 **The same chart in Flutter: https://jahan-charts.duckdns.org/flutter/** or as an [Android app](https://jahan-charts.duckdns.org/flutter/second-look.apk) (16 MB, 64-bit ARM)
 
-![A 15-minute BTC/USD candle opened into its minutes, next to the same candle started one minute earlier](docs/images/clock.png)
+![A 15-minute BTC/USD candle opened into its minutes, next to the same candle started one minute earlier, with how often that shift flips other candles](docs/images/clock.png)
 
 [90-second demo guide](docs/DEMO.md) · [Design decisions](docs/DECISIONS.md) · [Research](docs/RESEARCH.md)
 
@@ -27,6 +27,8 @@ On 12 December 2026, the 21:45 candle of BTC/USD on Binance fell by 73.51. Start
 **How often does it flip?** The scanner looks for reversals on purpose. The panel puts one in context by repeating the chosen shift on up to 200 earlier starts. Select **?** for exclusions, flat moves and the assumptions behind the random walk. [How the calculation works](docs/DECISIONS.md#what-counts-as-evidence).
 
 **Measure.** Pick two candles in either order. Switch from 15m to 1h and the return and maximum drawdown still describe the same minutes. When the order of a minute’s high and low matters, the chart gives a range. **Inspect drop** locates the peak and trough behind the upper bound. **Back to range** restores the previous interval and view.
+
+![A measured span on the 15-minute chart with its return, its maximum drawdown and the minutes of the peak and the trough](docs/images/measure.png)
 
 **As seen.** A late minute or a published bar can correct a live candle after the close. Hold the button to see the candle exactly as it was painted at its close, next to what is known now. Candles that closed before the page was open say that there is no record. The same record tells you what changed while you were away or offline.
 

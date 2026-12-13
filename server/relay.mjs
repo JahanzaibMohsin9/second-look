@@ -129,14 +129,19 @@ function sendFile(req, res, path) {
     res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found')
     return
   }
+  const { size, mtimeMs } = statSync(file)
+  const tag = `"${size.toString(36)}-${Math.round(mtimeMs).toString(36)}"`
   const headers = {
     'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
     'cache-control': 'no-cache',
+    etag: tag,
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'strict-origin-when-cross-origin',
   }
   // The library can be imported from any page. Everything else stays same-origin.
   if (path.startsWith('/lib/')) headers['access-control-allow-origin'] = '*'
+  // A browser asks every time, but unchanged files are not sent again.
+  if (req.headers['if-none-match']?.includes(tag.slice(1, -1))) return void res.writeHead(304, headers).end()
   res.writeHead(200, headers)
   createReadStream(file).pipe(res)
 }

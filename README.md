@@ -3,7 +3,7 @@
 A small candlestick chart library, written from scratch, that answers one extra question: **how much of this candle came from the market, and how much came from the way it was drawn?**
 
 **Live demo: https://jahan-charts.duckdns.org** (no login)<br>
-**The same chart in Flutter: https://jahan-charts.duckdns.org/flutter/**
+**The same chart in Flutter: https://jahan-charts.duckdns.org/flutter/** or as an [Android app](https://jahan-charts.duckdns.org/flutter/second-look.apk) (16 MB, 64-bit ARM)
 
 ![A 15-minute BTC/USD candle opened into its minutes](docs/images/clock.png)
 

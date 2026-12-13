@@ -31,8 +31,15 @@
 
   <title>Second Look for Flutter</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    body { margin: 0; background: #111315; color: #8d929b; font: 16px system-ui, sans-serif }
+    #loading { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.6 }
+    #loading a { color: #e9e6df }
+  </style>
 </head>
 <body>
+  <div id="loading">Loading the Flutter app, about 3 MB.<a href="/">Open the web version instead</a></div>
+  <script>addEventListener('flutter-first-frame', () => document.getElementById('loading').remove())</script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

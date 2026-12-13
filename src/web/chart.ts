@@ -122,6 +122,11 @@ export interface Chart {
   /** Hollow out candles whose direction depends on the starting bar. */
   setSteadiness(on: boolean): void
   visibleSteadiness(): { judged: number; fragile: number }
+  /** Previous completed visible candle that reverses with an earlier start, wrapping at the left edge. */
+  nextFlip(before?: number): { start: number; k: number } | null
+  setHighlights(times: readonly number[]): void
+  setCrosshair(time: number | null): void
+  readonly isAsSeen: boolean
 
   /** Show the chart as it was painted when the pinned candle closed. Returns whether it is on. */
   setAsSeen(on: boolean): boolean
@@ -264,8 +269,8 @@ class WebChart implements Chart {
     const precision = spec.precision ?? 2
     if (!Number.isInteger(precision) || precision < 0 || precision > 10) throw new TypeError('second-look: precision must be a whole number from 0 to 10')
     this.checkInterval(this.model.intervalMs, stepMs)
-    if (this.handle) this.handle.active = false
     const series = new Series({ stepMs, journalLimit: spec.journalLimit, maxBars: spec.maxBars })
+    this.handle?.release()
     this.spec = { id: spec.id, scale: 10 ** precision }
     this.lastPainted = this.awaySince = null
     this.model.setSeries(series, precision)
@@ -332,6 +337,22 @@ class WebChart implements Chart {
     return this.model.visibleSteadiness()
   }
 
+  nextFlip(before = Infinity): { start: number; k: number } | null {
+    return this.model.nextFlip(before)
+  }
+
+  setHighlights(times: readonly number[]): void {
+    this.model.setHighlights(times)
+  }
+
+  setCrosshair(time: number | null): void {
+    this.model.setCrosshair(time)
+  }
+
+  get isAsSeen(): boolean {
+    return this.model.isAsSeen
+  }
+
   setAsSeen(on: boolean): boolean {
     return this.model.setAsSeen(on)
   }
@@ -377,7 +398,7 @@ class WebChart implements Chart {
     if (this.destroyed) return
     this.destroyed = true
     this.owned.close()
-    if (this.handle) this.handle.active = false
+    this.handle?.release()
     this.handle = null
     this.handlers.clear()
     this.model.setSeries(null, 2)
@@ -553,11 +574,10 @@ class WebChart implements Chart {
 
 class Handle implements SeriesHandle {
   readonly id: string
-  active = true
-  private readonly series: Series
-  private readonly model: ChartModel
+  private series: Series | null
+  private model: ChartModel | null
   private readonly scale: number
-  private readonly onOffline: (start: number) => void
+  private onOffline: ((start: number) => void) | null
   private arrivals = 0
 
   constructor(id: string, series: Series, model: ChartModel, scale: number, onOffline: (start: number) => void) {
@@ -568,25 +588,29 @@ class Handle implements SeriesHandle {
     this.onOffline = onOffline
   }
 
+  release(): void {
+    this.series = this.model = this.onOffline = null
+  }
+
   get length(): number {
-    return this.series.size
+    return this.series?.size ?? 0
   }
 
   setHistory(bars: readonly Bar[]): void {
-    if (!this.active) return
+    if (!this.series || !this.model) return
     this.series.reset(bars.map((b) => this.toInput(b)))
     this.model.dataReplaced()
   }
 
   patchHistory(bars: readonly Bar[]): number {
-    if (!this.active) return 0
+    if (!this.series || !this.model) return 0
     const changed = this.series.merge(bars.map((b) => this.toInput(b)))
     if (changed) this.model.dataChanged()
     return changed
   }
 
   push(event: Quote | Bar): boolean {
-    if (!this.active) return false
+    if (!this.series || !this.model) return false
     if ('open' in event) return this.patchHistory([event]) > 0
     const changed = this.series.quote({
       sourceMs: checkTime(event.time),
@@ -599,6 +623,7 @@ class Handle implements SeriesHandle {
   }
 
   bars(from = -Infinity, to = Infinity): Bar[] {
+    if (!this.series) return []
     const { t, o, h, l, c, v, final } = this.series.columns
     const f = this.scale
     const out: Bar[] = []
@@ -609,17 +634,17 @@ class Handle implements SeriesHandle {
   }
 
   setClosures(closures: readonly Closure[]): void {
-    if (this.active) this.model.setClosures(closures)
+    this.model?.setClosures(closures)
   }
 
   reportOffline(start: number, end: number): void {
-    if (!this.active || !(end > start)) return
+    if (!this.model || !this.onOffline || !(end > start)) return
     this.model.addOffline(start, end)
     this.onOffline(start)
   }
 
   diagnostics(): readonly Diagnostic[] {
-    return this.series.diagnostics.slice()
+    return this.series?.diagnostics.slice() ?? []
   }
 
   private toInput(b: Bar): BarInput {

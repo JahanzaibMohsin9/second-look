@@ -12,15 +12,24 @@
 <body>
   <header class="bar">
     <a class="brand" href="/">Second Look</a>
-    <nav aria-label="Pages" class="push"><a href="/lab" aria-current="page">Chaos Lab</a><a href="/harness">Harness</a><a href="/flutter/">Flutter</a></nav>
+    <nav aria-label="Pages">
+      <a href="/">Chart</a>
+      <a href="/lab" aria-current="page">Chaos Lab</a>
+      <a href="/harness">Harness</a>
+      <a href="/flutter/">Flutter</a>
+      <a href="/docs">Under the hood</a>
+    </nav>
   </header>
-  <main class="page">
-    <h1>Break the feed and see what survives</h1>
-    <p class="lede">Both charts watch the same simulated market. The right one receives it through a faulty connection.</p>
-
+  <main class="page lab">
+    <div class="intro"><div><small class="eyebrow">Chaos Lab · Simulated market</small>
+      <h1>Break the feed. Trace the repair.</h1></div>
+      <p class="lede">One market, two connections. Choose faults, then inspect the candles that differ.</p>
+    </div>
     <div class="controls" id="faults" role="group" aria-label="Faults"></div>
     <div class="controls">
-      <button id="run" class="main">Run again</button>
+      <button id="run">Run again</button>
+      <button id="finish">Skip to result</button>
+      <button id="jump" disabled>First mismatch</button>
       <button id="repair" disabled>Repair from history</button>
       <button id="seed">New market</button>
     </div>
@@ -31,6 +40,12 @@
       <figure><figcaption><strong>Perfect connection</strong><span id="clean-count"></span></figcaption><div class="box" id="clean"></div></figure>
       <figure><figcaption><strong>Faulty connection</strong><span id="faulty-count"></span></figcaption><div class="box" id="faulty"></div></figure>
     </div>
+
+    <section id="impact" hidden aria-label="Effect of repairing one minute">
+      <div class="controls"><h3 id="impact-title"></h3><button id="next">Next mismatch</button></div>
+      <p id="impact-note"></p>
+      <div id="impact-grid"></div>
+    </section>
 
     <h2>What the library can and cannot fix</h2>
     <div class="scroll"><table>

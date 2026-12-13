@@ -22,8 +22,8 @@ export interface HistoryPage {
 type Message =
   | { type: 'quote'; seq: number; time: number; price: number; received: number }
   | { type: 'bars'; seq: number; bars: HistoryPage['bars'] }
-  | { type: 'ready'; epoch: number; seq: number; upstream: boolean }
-  | { type: 'upstream'; up: boolean }
+  | { type: 'ready'; epoch: number; seq: number; upstream: boolean; refused?: boolean }
+  | { type: 'upstream'; up: boolean; refused?: boolean }
   | { type: 'reset' }
 
 export const toBars = (rows: HistoryPage['bars']): Bar[] =>
@@ -150,10 +150,10 @@ export class Feed {
       case 'ready':
         this.attempt = 0
         if (message.epoch === this.cursor.epoch) this.recovered()
-        this.update({ link: message.upstream ? 'live' : 'waiting' })
+        this.update({ link: message.refused ? 'failed' : message.upstream ? 'live' : 'waiting' })
         return
       case 'upstream':
-        this.update({ link: message.up ? 'live' : 'waiting' })
+        this.update({ link: message.refused ? 'failed' : message.up ? 'live' : 'waiting' })
     }
   }
 

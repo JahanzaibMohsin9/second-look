@@ -13,6 +13,7 @@ export interface Candles {
   v: (number | null)[]
   /** Base bars present. */
   have: number[]
+  lastSlot: number[]
   /** Base bars a full candle holds, with declared closures already removed. */
   full: number[]
   /** true when every base bar in the candle has been published by the provider. */
@@ -20,7 +21,7 @@ export interface Candles {
 }
 
 export const emptyCandles = (intervalMs: number): Candles => ({
-  intervalMs, t: [], o: [], h: [], l: [], c: [], v: [], have: [], full: [], final: [],
+  intervalMs, t: [], o: [], h: [], l: [], c: [], v: [], have: [], lastSlot: [], full: [], final: [],
 })
 
 /**
@@ -34,7 +35,7 @@ export function aggregate(out: Candles, bars: Columns, stepMs: number, clock: Tr
   const size = out.intervalMs
   const start = from === -Infinity ? -Infinity : floorTo(from, size)
   const keep = start === -Infinity ? 0 : lowerBound(out.t, start)
-  for (const key of ['t', 'o', 'h', 'l', 'c', 'v', 'have', 'full', 'final'] as const) out[key].length = keep
+  for (const key of ['t', 'o', 'h', 'l', 'c', 'v', 'have', 'lastSlot', 'full', 'final'] as const) out[key].length = keep
   for (let i = start === -Infinity ? 0 : lowerBound(bars.t, start); i < bars.t.length; i++) {
     const bucket = floorTo(bars.t[i], size)
     const n = out.t.length - 1
@@ -45,6 +46,7 @@ export function aggregate(out: Candles, bars: Columns, stepMs: number, clock: Tr
       const v = bars.v[i]
       if (v !== null) out.v[n] = (out.v[n] ?? 0) + v
       out.have[n]++
+      out.lastSlot[n] = bars.t[i]
       if (!bars.final[i]) out.final[n] = false
       continue
     }
@@ -55,6 +57,7 @@ export function aggregate(out: Candles, bars: Columns, stepMs: number, clock: Tr
     out.c.push(bars.c[i])
     out.v.push(bars.v[i])
     out.have.push(1)
+    out.lastSlot.push(bars.t[i])
     out.full.push(Math.round(clock.openTime(bucket, bucket + size) / stepMs))
     out.final.push(bars.final[i])
   }
@@ -66,7 +69,9 @@ export function missingIn(candles: Candles, i: number, stepMs: number, clock: Tr
   const start = candles.t[i]
   const end = Math.min(start + candles.intervalMs, floorTo(now, stepMs))
   if (end >= start + candles.intervalMs) return Math.max(0, candles.full[i] - candles.have[i])
-  return Math.max(0, Math.round(clock.openTime(start, Math.max(start, end)) / stepMs) - candles.have[i])
+  // Only a completed slot can satisfy the count of elapsed minutes.
+  const completed = candles.have[i] - Number(candles.lastSlot[i] === end)
+  return Math.max(0, Math.round(clock.openTime(start, Math.max(start, end)) / stepMs) - completed)
 }
 
 export interface Gap {

@@ -171,6 +171,8 @@ export class ChartModel {
 
   private cursor: { x: number; y: number } | null = null
   private hovered: number | null = null
+  private highlights: number[] = []
+  private linkedTime: number | null = null
   private readonly pointers = new Map<number, Pointer>()
   private drag: Drag | null = null
   private lastTap = { at: -Infinity, x: 0, y: 0 }
@@ -195,6 +197,11 @@ export class ChartModel {
   // ------------------------------------------------------------------ data
 
   setSeries(series: Series | null, precision: number): void {
+    // An inspection or an unfinished transition has its own temporary scale.
+    this.view = { right: 0, msPerPx: this.intervalMs / START_SPACING }
+    this.hovered = this.cursor = this.linkedTime = null
+    this.highlights = []
+    this.pointers.clear()
     this.series = series
     this.precision = precision
     this.clock = new TradingClock()
@@ -301,9 +308,14 @@ export class ChartModel {
 
   resize(width: number, height: number): void {
     if (width === this.width && height === this.height) return
+    // Closing a side panel changes the width during the zoom-out.
+    // Preserve the destination candle spacing, not the old time span.
+    const oldWidth = this.plotWidth
     this.width = Math.max(0, width)
     this.height = Math.max(0, height)
+    const e = this.easing
     if (this.inspecting) this.frameInspection(false)
+    else if (e) e.toL = e.toR - (e.toR - e.toL) * this.plotWidth / oldWidth
     this.invalidate()
   }
 
@@ -529,6 +541,44 @@ export class ChartModel {
     return { judged, fragile }
   }
 
+  /** Closest earlier reversal of a completed visible candle. Search newest first and wrap. */
+  nextFlip(before: number): { start: number; k: number } | null {
+    const series = this.series
+    if (!series || this.intervalMs <= series.stepMs || this.intervalMs / series.stepMs > MAX_WINDOWS) return null
+    const { start, end } = this.visibleRange()
+    const bars = this.columns()
+    const times = this.candles().t
+    const first = lowerBound(times, start)
+    const last = lowerBound(times, end)
+    const pivot = Math.max(first, Math.min(last, lowerBound(times, before)))
+    const n = this.intervalMs / series.stepMs
+    for (let j = 0; j < last - first; j++) {
+      const i = first + (pivot - first - 1 - j + last - first) % (last - first)
+      const t = times[i]
+      if (t + this.intervalMs > this.horizon()) continue
+      const base = indexOfSlot(bars.t, t)
+      if (base < 0 || bars.t[base + n - 1] !== t + this.intervalMs - series.stepMs) continue
+      const own = direction(bars.o[base], bars.c[base + n - 1])
+      if (!own) continue
+      for (let k = 1; k < n && k <= base; k++) {
+        if (bars.t[base - k] !== t - k * series.stepMs) break
+        if (direction(bars.o[base - k], bars.c[base - k + n - 1]) === -own) return { start: t, k }
+      }
+    }
+    return null
+  }
+
+  /** Highlight time slots, including gaps. Useful for comparing independent charts. */
+  setHighlights(times: readonly number[]): void {
+    this.highlights = [...new Set(times.filter(Number.isFinite))].sort((a, b) => a - b)
+    this.invalidate('overlay')
+  }
+
+  setCrosshair(time: number | null): void {
+    this.linkedTime = time
+    this.invalidate('overlay')
+  }
+
   /** What was on screen when the pinned candle closed, against what is known now. */
   compare(): Comparison | null {
     const series = this.series
@@ -608,6 +658,7 @@ export class ChartModel {
   openClock(): boolean {
     if (this.clockBlocker() !== null) return false
     if (!this.inspecting) {
+      this.finishReturn()
       this.inspecting = { k: this.reading().standard, view: { ...this.view }, follow: this.follow, range: this.range, manual: this.manualRange }
       this.manualRange = null
       this.setFollow(false)
@@ -653,9 +704,17 @@ export class ChartModel {
     this.moveView(a - pad, b + pad, ease)
   }
 
+  private finishReturn(): void {
+    const e = this.easing
+    if (e?.then) this.moveView(e.toL, e.toR, false, e.then)
+  }
+
   private leaveInspection(ease: boolean): void {
     const saved = this.inspecting
-    if (!saved) return
+    if (!saved) {
+      if (!ease) this.finishReturn()
+      return
+    }
     this.inspecting = null
     this.range = saved.range
     this.manualRange = saved.manual
@@ -957,8 +1016,24 @@ export class ChartModel {
     const size = this.inspecting ? series.stepMs : this.intervalMs
     const w = this.plotWidth
     const h = this.plotHeight
+    const marks: number[] = []
+    const { start, end } = this.visibleRange()
+    for (let i = lowerBound(this.highlights, start - size); i < this.highlights.length && this.highlights[i] < end; i++) {
+      const t = this.highlights[i]
+      const x = this.xOf(t)
+      const width = Math.max(2, this.xOf(t + size) - x)
+      marks.push(x, h - 6, width, 5, x + width / 2 - 1, 0, 2, 5)
+    }
+    if (marks.length) scene.push({ op: 'rect', tone: 'revised', data: marks })
     const c = this.cursor
     let bucket: number | null = null
+    if (!c && this.linkedTime !== null) {
+      const x = this.xOf(this.linkedTime + size / 2)
+      if (x >= 0 && x <= w) {
+        bucket = this.linkedTime
+        scene.push({ op: 'line', tone: 'cross', width: 1, dash: 3, data: [x, 0, x, h] })
+      }
+    }
     if (c && c.x >= 0 && c.x <= w && c.y >= 0 && c.y <= h) {
       bucket = floorTo(this.timeAt(c.x), size)
       const x = this.xOf(bucket + size / 2)

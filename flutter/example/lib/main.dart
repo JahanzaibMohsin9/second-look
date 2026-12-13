@@ -155,6 +155,13 @@ class _ChartPageState extends State<ChartPage> {
     return [whole.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ','), ...rest].join('.');
   }
 
+  String _explain(ClockWindow original, ClockWindow shifted) {
+    final opening = original.o! - shifted.o!;
+    final closing = shifted.c! - original.c!;
+    String signed(int value) => "${value > 0 ? '+' : value < 0 ? '−' : ''}${_price(value.abs())}";
+    return 'Change in move ${signed(opening + closing)}. Open contributed ${signed(opening)}, close ${signed(closing)}.';
+  }
+
   String _moved(int open, int close) => open == close ? 'unchanged' : '${close > open ? 'up' : 'down'} ${_price((close - open).abs())}';
   String _count(int n, String one, String many) => '$n ${n == 1 ? one : many}';
 
@@ -182,6 +189,8 @@ class _ChartPageState extends State<ChartPage> {
     switch (_link) {
       case Link.loading:
         return ('Loading', Tone.muted);
+      case Link.refused:
+        return ('History only', Tone.revised);
       case Link.failed:
         return ('No connection', Tone.down);
       case Link.paused:
@@ -264,16 +273,16 @@ class _ChartPageState extends State<ChartPage> {
       detail = [
         if (_chart.isAsSeen && c != null) _late('As known at ${_clock(c.end)}. '),
         TextSpan(text: 'Of ${reading.n} possible starting minutes, '),
-        _toned('${reading.up} go up', 1),
+        _toned('${reading.up} ${reading.up == 1 ? 'goes' : 'go'} up', 1),
         const TextSpan(text: ', '),
-        _toned('${reading.down} go down', -1),
+        _toned('${reading.down} ${reading.down == 1 ? 'goes' : 'go'} down', -1),
         if (reading.flat > 0) TextSpan(text: ', ${reading.flat} end flat'),
         if (reading.unknown > 0) ...[const TextSpan(text: ', '), _late('${reading.unknown} cannot be read')],
         const TextSpan(text: '. '),
         if (current.k == reading.standard)
           TextSpan(text: 'This is the usual $_interval candle.')
         else if (current.direction != null && standard.direction != null)
-          TextSpan(text: 'Compared with the usual candle, the open is ${_price(current.o!)} instead of ${_price(standard.o!)} and the close is ${_price(current.c!)} instead of ${_price(standard.c!)}.'),
+          TextSpan(text: _explain(standard, current)),
       ];
       actions = [
         _button('Earlier', current.k >= reading.n - 1 ? null : () => _chart.shiftClock(current.k + 1)),

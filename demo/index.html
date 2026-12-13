@@ -13,28 +13,56 @@
 <body class="app">
   <header class="bar">
     <a class="brand" href="/">Second Look</a>
-    <select id="symbol" aria-label="Instrument"></select>
-    <div class="group" id="intervals" role="group" aria-label="Candle length"></div>
-    <button id="fragile" aria-pressed="false" title="Hollow out candles that change colour when the clock starts at another minute">Fragile candles</button>
-    <button class="status push" id="status" data-link="loading" title="Cut the live connection to see how the chart recovers">Loading</button>
-    <button id="theme" aria-label="Switch between light and dark">Theme</button>
     <nav aria-label="Pages">
+      <a href="/" aria-current="page">Chart</a>
       <a href="/lab">Chaos Lab</a>
       <a href="/harness">Harness</a>
       <a href="/flutter/">Flutter</a>
+      <a href="/docs">Under the hood</a>
     </nav>
+    <button id="theme" aria-label="Switch between light and dark" title="Switch theme"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18z"/></svg></button>
   </header>
-
-  <main class="stage">
-    <div class="chart" id="chart"></div>
-    <div class="notice" id="notice" role="status" hidden><span id="notice-text"></span><button id="notice-close">Close</button></div>
-    <button class="float" id="latest" hidden>Go to latest</button>
+  <div class="tools">
+    <div class="ticker">
+      <select id="symbol" aria-label="Instrument"><option>BTC/USD</option></select>
+      <strong id="quote"></strong>
+      <button class="status" id="status" data-link="loading">Loading</button>
+    </div>
+    <div class="group" id="intervals" role="group" aria-label="Candle length"></div>
+    <button id="fragile" aria-pressed="false" title="Hollow candles change direction for at least one other starting minute">Fragile candles</button>
+  </div>
+  <main class="workspace">
+    <div class="plot">
+      <div class="stage">
+        <div class="chart" id="chart"></div>
+        <div class="notice" id="notice" role="status" hidden><span id="notice-text"></span><button id="notice-close">Close</button></div>
+        <button class="float" id="latest" hidden>Go to latest</button>
+      </div>
+      <div class="legend" id="legend" hidden><span>Drag the strip to shift the start</span><span id="counts"></span></div>
+    </div>
+    <aside id="comparison" aria-label="Compare candle boundaries" hidden>
+      <div class="comparison-head"><span class="eyebrow" id="comparison-label">Shift the clock</span><span id="clock-date"></span></div>
+      <div class="preview">
+        <div class="pair-labels"><div>Standard<b id="normal-time"></b></div><div>Shifted<b id="shift-time"></b></div></div>
+        <canvas id="twins" role="img" aria-label="Two candles on the same price scale"></canvas>
+        <div class="pair-labels moves"><b id="normal-move"></b><b id="shift-move"></b></div>
+      </div>
+      <div class="explanation">
+        <h3 id="why"></h3>
+        <div id="contributions">
+          <div><span>Open effect</span><strong id="open-effect"></strong></div>
+          <div><span>Close effect</span><strong id="close-effect"></strong></div>
+          <div><span>Net difference</span><strong id="net-effect"></strong></div>
+        </div>
+        <p id="cause"></p>
+      </div>
+    </aside>
   </main>
-
   <section class="inspect" aria-label="Selected candle">
-    <div>
-      <h2 id="title">Pick a candle to check it</h2>
-      <p id="detail">Click any candle, or open a real one that turns from red to green when the clock moves by one minute.</p>
+    <div class="copy">
+      <small class="eyebrow" id="kicker">Shift the clock</small>
+      <h2 id="title">Can one minute turn a red candle green?</h2>
+      <p id="detail">Select a candle, or explore a real reversal in BTC/USD.</p>
     </div>
     <div class="actions" id="actions"></div>
   </section>

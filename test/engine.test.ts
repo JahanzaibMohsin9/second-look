@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { Series } from '../src/core/series.ts'
 import type { BarInput, Quote } from '../src/core/series.ts'
 import { TradingClock, civil, timeTicks } from '../src/core/time.ts'
-import { aggregate, emptyCandles, findGaps } from '../src/core/candles.ts'
-import { readClock, steadiness } from '../src/core/analysis.ts'
+import { aggregate, emptyCandles, findGaps, missingIn } from '../src/core/candles.ts'
+import { explainShift, readClock, steadiness } from '../src/core/analysis.ts'
 import { PriceScale, formatPrice, holdRange, priceTicks } from '../src/core/price.ts'
 
 const M = 60_000
@@ -244,4 +244,56 @@ test('time ticks respect the display offset and skip closures', () => {
   const folded = timeTicks(shut, start, start + 410 * 3600_000, 1000, 80, 0, () => 0)
   assert.ok(folded.length > 5 && folded.every((t) => !shut.isClosed(t.t)))
   assert.ok(folded.at(-1)!.t > start + 400 * 3600_000)
+})
+
+test('a new publication with identical prices still blocks stale corrections', () => {
+  const s = new Series({ stepMs: M })
+  const rev = (revision: number, close: number) => bar(0, 100, 110, 90, close, { revision })
+  s.reset([rev(1, 100)])
+  assert.equal(s.merge([rev(3, 100)]), 0)
+  assert.equal(s.merge([rev(2, 98)]), 0)
+  assert.equal(s.valuesAt(0)?.c, 100)
+  s.reset([rev(1, 100), rev(3, 100), rev(2, 98)])
+  assert.equal(s.valuesAt(0)?.c, 100)
+  assert.equal(s.merge([rev(3, 99)]), 0)
+})
+
+test('initial history and streaming retain only the newest bars, even with a single slot', () => {
+  for (const maxBars of [1, 10]) {
+    const s = new Series({ stepMs: M, maxBars })
+    s.reset(Array.from({ length: 100 }, (_, i) => bar(99 - i, 1, 1, 1, 1)))
+    assert.equal(s.size, maxBars)
+    assert.equal(s.firstSlot, (100 - maxBars) * M)
+    s.quote(q(100, 10, 1))
+    assert.equal(s.lastSlot, 100 * M)
+    assert.ok(s.size <= maxBars)
+  }
+})
+
+test('a forming minute cannot hide a completed minute that never arrived', () => {
+  const s = new Series({ stepMs: M })
+  s.reset([bar(0, 1, 1, 1, 1)])
+  s.quote(q(2, 2, 1))
+  const a = aggregate(emptyCandles(5 * M), s.columns, M, open247)
+  assert.equal(missingIn(a, 0, M, open247, 2.5 * M), 1)
+  s.merge([bar(1, 1, 1, 1, 1)])
+  aggregate(a, s.columns, M, open247, M)
+  assert.equal(missingIn(a, 0, M, open247, 2.5 * M), 0)
+})
+
+test('coarse stock ticks land on session opens even if every noon and midnight is closed', () => {
+  const day = 1440 * M
+  const clock = new TradingClock(Array.from({ length: 22 }, (_, i) => ({ start: i * day - 180 * M, end: i * day + 870 * M })))
+  const ticks = timeTicks(clock, 0, 21 * day, 60 * M / 8, 76, M, () => 0)
+  assert.ok(ticks.length > 4)
+  assert.ok(ticks.every((t, i) => t.major && !clock.isClosed(t.t) && (!i || t.t > ticks[i - 1].t)))
+})
+
+test('price contributions add to the observed flip, with no shares for cancellation or gaps', () => {
+  const s = new Series({ stepMs: M })
+  s.reset([bar(0, 4800510, 4810000, 4800000, 4808062), bar(1, 4808062, 4810000, 4800000, 4801756), bar(2, 4801756, 4802000, 4800000, 4800711)])
+  const [shift, usual] = readClock(s.columns, M, 2 * M, open247, M, 3 * M).windows.map(w => ({ ...w, o: w.o! / 100, c: w.c! / 100 }))
+  assert.deepEqual(explainShift(usual, shift, 2), { opening: 75.52, closing: 10.45, difference: 85.97, reversed: true, openingShare: 88 })
+  assert.equal(explainShift(usual, { ...shift, c: 48001 }, 2)?.openingShare, null)
+  assert.equal(explainShift(usual, { ...shift, dir: null, status: 'missing' }, 2), null)
 })

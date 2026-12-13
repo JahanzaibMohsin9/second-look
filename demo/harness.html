@@ -12,7 +12,13 @@
 <body>
   <header class="bar">
     <a class="brand" href="/">Second Look</a>
-    <nav aria-label="Pages" class="push"><a href="/lab">Chaos Lab</a><a href="/harness" aria-current="page">Harness</a><a href="/flutter/">Flutter</a></nav>
+    <nav aria-label="Pages">
+      <a href="/">Chart</a>
+      <a href="/lab">Chaos Lab</a>
+      <a href="/harness" aria-current="page">Harness</a>
+      <a href="/flutter/">Flutter</a>
+      <a href="/docs">Under the hood</a>
+    </nav>
   </header>
   <main class="page">
     <h1>Wire it up yourself</h1>
@@ -29,8 +35,8 @@
     </div>
 
     <h2>Checks, run in this browser</h2>
-    <p>Cleanup is counted by wrapping the browser&rsquo;s own functions, not by asking the library.</p>
-    <div class="controls"><button class="main" id="checks">Run all checks</button></div>
+    <p>The harness counts resources through browser APIs. Pan and live timings measure the 95th percentile of JavaScript drawing callbacks. Browser paint and compositing take additional time.</p>
+    <div class="controls"><button class="main" id="checks">Run all checks</button><strong id="summary" role="status"></strong></div>
     <div class="scroll"><table>
       <thead><tr><th>Check</th><th>Result</th><th class="num">Measured</th></tr></thead>
       <tbody id="results"></tbody>

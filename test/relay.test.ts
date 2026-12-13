@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { availableSymbols } from '../server/provider.mjs'
 import { Book } from '../server/book.mjs'
 import { closuresFor, isOpen } from '../server/market.mjs'
 
@@ -51,4 +52,12 @@ test('the cases shared with Flutter still describe this code', () => {
   const before = read()
   execFileSync(process.execPath, ['scripts/fixtures.mjs'], { cwd: new URL('..', import.meta.url) })
   assert.equal(read() === before, true, 'fixtures changed, review them and run the Flutter tests')
+})
+
+test('a refused symbol never inherits another symbol’s live status', () => {
+  const symbols = ['BTC/USD', 'AAPL', 'ETH/USD']
+  const live = availableSymbols(symbols, { status: 'warning', success: [{ symbol: 'BTC/USD' }], fails: [{ symbol: 'AAPL' }] })
+  assert.deepEqual([...live], ['BTC/USD'])
+  assert.equal(availableSymbols(symbols, { status: 'error' }).size, 0)
+  assert.equal(availableSymbols(symbols, { status: 'ok' }).size, 3)
 })

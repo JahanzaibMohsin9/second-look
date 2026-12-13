@@ -83,6 +83,8 @@ export class Series {
     this.stepMs = options.stepMs
     this.journalLimit = options.journalLimit ?? 8192
     this.maxBars = options.maxBars ?? 250_000
+    if (!Number.isSafeInteger(this.maxBars) || this.maxBars < 1) throw new RangeError('maxBars must be a positive integer')
+    if (!Number.isSafeInteger(this.journalLimit) || this.journalLimit < 0) throw new RangeError('journalLimit must be a nonnegative integer')
   }
 
   get size(): number {
@@ -116,6 +118,7 @@ export class Series {
     this.recordVersion++
     this.cache = null
     this.mergeSorted(this.accept(bars))
+    this.trim(this.maxBars)
     this.version++
     this.dirtyFrom = -Infinity
   }
@@ -319,7 +322,14 @@ export class Series {
             continue
           }
         }
-        if (sameValues(current, bar)) continue
+        if (sameValues(current, bar)) {
+          // A newer publication still advances the watermark, even without a repaint.
+          if (bar.revision !== undefined) {
+            if (inBatch) batch.set(t, bar)
+            else this.revisions.set(t, bar.revision)
+          }
+          continue
+        }
       }
       batch.set(t, bar)
     }
@@ -396,10 +406,10 @@ export class Series {
   }
 
   /** Drop the oldest tenth once the cap is exceeded, so memory stays flat on endless streams. */
-  private trim(): void {
+  private trim(keep = Math.max(1, Math.floor(this.maxBars * 0.9))): void {
     const c = this.columns
     if (c.t.length <= this.maxBars) return
-    const drop = c.t.length - Math.floor(this.maxBars * 0.9)
+    const drop = c.t.length - keep
     for (const slot of c.t.slice(0, drop)) {
       this.revisions.delete(slot)
       this.live.delete(slot)

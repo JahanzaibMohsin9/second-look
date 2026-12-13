@@ -86,7 +86,9 @@ class _Entry {
 /// One bar per slot, plus a bounded record of what was painted and when.
 /// Repeated and reordered input gives the same result as clean input.
 class Series {
-  Series(this.stepMs, {this.journalLimit = 8192, this.maxBars = 250000});
+  Series(this.stepMs, {this.journalLimit = 8192, this.maxBars = 250000}) {
+    if (maxBars < 1 || journalLimit < 0) throw ArgumentError('Invalid retention limit');
+  }
   final int stepMs, journalLimit, maxBars;
 
   final Bars data = Bars();
@@ -125,6 +127,7 @@ class Series {
     recordVersion++;
     _seenCache = null;
     _mergeSorted(_accept(bars));
+    _trim(maxBars);
     version++;
     dirtyFrom = minTime;
   }
@@ -254,7 +257,16 @@ class Series {
           if (bar.revision! < known) continue;
           if (bar.revision == known && !current.sameValues(bar)) continue;
         }
-        if (current.sameValues(bar)) continue;
+        if (current.sameValues(bar)) {
+          if (bar.revision != null) {
+            if (inBatch != null) {
+              batch[bar.t] = bar;
+            } else {
+              _revisions[bar.t] = bar.revision!;
+            }
+          }
+          continue;
+        }
       }
       batch[bar.t] = bar;
     }
@@ -306,9 +318,9 @@ class Series {
     if (slot < dirtyFrom) dirtyFrom = slot;
   }
 
-  void _trim() {
+  void _trim([int? keep]) {
     if (data.length <= maxBars) return;
-    final drop = data.length - (maxBars * 0.9).floor();
+    final drop = data.length - math.max<int>(1, keep ?? (maxBars * 0.9).floor());
     for (final slot in data.t.take(drop)) {
       _revisions.remove(slot);
       _live.remove(slot);
@@ -423,18 +435,19 @@ List<TimeTick> timeTicks(TradingClock clock, double start, double end, double ms
   var previousAxis = double.negativeInfinity;
   var local = floorTo(start + offset(start.floor()), step);
   for (var guard = 0; guard < 2000; guard++, local += step) {
-    final t = local - offset(local - offset(local));
+    var t = local - offset(local - offset(local));
     if (t >= end) break;
     if (t < start) continue;
     final closure = clock.within(t, t + 1).firstOrNull;
     if (closure != null) {
       local = math.max(local, floorTo(closure.end - 1 + offset(closure.end), step));
-      continue;
+      if (step < 12 * _hour || closure.end >= end) continue;
+      t = closure.end;
     }
     final axis = clock.toAxis(t);
     if (axis - previousAxis < wanted * 0.6) continue;
     final day = floorTo(t + offset(t), _day);
-    final major = day != previousDay && (step >= _day || previousDay != null);
+    final major = day != previousDay && (step >= _day || closure != null || previousDay != null);
     ticks.add(TimeTick(t, major || step >= _day ? formatDay(t, offset) : formatClock(t, offset, seconds: step < _minute), major));
     previousDay = day;
     previousAxis = axis;
@@ -450,6 +463,7 @@ class Candle {
   int h, l, c;
   num? v;
   int have = 1;
+  late int lastSlot;
   bool isFinal;
 }
 
@@ -478,10 +492,11 @@ class Candles {
         last.c = b.c;
         if (b.v != null) last.v = (last.v ?? 0) + b.v!;
         last.have++;
+        last.lastSlot = b.t;
         if (!b.isFinal) last.isFinal = false;
       } else {
         t.add(bucket);
-        list.add(Candle(bucket, b.o, b.h, b.l, b.c, b.v, roundHalfUp(clock.openTime(bucket, bucket + intervalMs) / stepMs), b.isFinal));
+        list.add(Candle(bucket, b.o, b.h, b.l, b.c, b.v, roundHalfUp(clock.openTime(bucket, bucket + intervalMs) / stepMs), b.isFinal)..lastSlot = b.t);
       }
     }
   }
@@ -491,7 +506,8 @@ class Candles {
     final start = t[i];
     final end = math.min(start + intervalMs, floorTo(now, stepMs));
     if (end >= start + intervalMs) return math.max(0, list[i].full - list[i].have);
-    return math.max(0, roundHalfUp(clock.openTime(start, math.max(start, end)) / stepMs) - list[i].have);
+    final completed = list[i].have - (list[i].lastSlot == end ? 1 : 0);
+    return math.max(0, roundHalfUp(clock.openTime(start, math.max(start, end)) / stepMs) - completed);
   }
 }
 

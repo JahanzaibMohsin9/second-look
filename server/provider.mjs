@@ -3,6 +3,14 @@
 const REST = 'https://api.twelvedata.com'
 const STREAM = 'wss://ws.twelvedata.com/v1/quotes/price'
 
+/** A partial subscription is common when a key covers only some instruments. */
+export function availableSymbols(symbols, event) {
+  const names = (items) => new Set((items ?? []).map((x) => typeof x === 'string' ? x : x.symbol))
+  const failed = names(event.fails)
+  const accepted = names(event.success)
+  return new Set(symbols.filter((s) => !failed.has(s) && (accepted.size ? accepted.has(s) : event.status === 'ok')))
+}
+
 export class Provider {
   #keys
   #active = 0
@@ -88,6 +96,7 @@ export class Provider {
       this.#lastMessage = Date.now()
       socket.onopen = () => socket.send(JSON.stringify({ action: 'subscribe', params: { symbols: symbols.join(',') } }))
       socket.onmessage = (message) => {
+        if (socket !== this.#socket) return
         this.#lastMessage = Date.now()
         let event
         try {
@@ -99,9 +108,10 @@ export class Provider {
           if (Number.isFinite(event.price) && Number.isFinite(event.timestamp)) onQuote(event.symbol, event.timestamp * 1000, event.price)
         } else if (event.event === 'subscribe-status') {
           this.#attempt = 0
-          const refused = (event.fails ?? []).map((f) => f.symbol)
+          const available = availableSymbols(symbols, event)
+          const refused = symbols.filter((s) => !available.has(s))
           if (refused.length) this.log('live prices refused for', refused.join(', '))
-          onState(true)
+          onState(true, available)
         }
       }
       socket.onerror = () => {}

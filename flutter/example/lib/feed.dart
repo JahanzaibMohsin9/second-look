@@ -10,7 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:second_look/second_look.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
-enum Link { loading, live, waiting, paused, failed }
+enum Link { loading, live, waiting, paused, failed, refused }
 
 typedef Cursor = ({int epoch, int seq});
 
@@ -167,9 +167,9 @@ class Feed {
       case 'ready':
         _attempt = 0;
         if (m['epoch'] == _cursor.epoch) _recovered();
-        onState(m['upstream'] == true ? Link.live : Link.waiting);
+        onState(m['refused'] == true ? Link.refused : m['upstream'] == true ? Link.live : Link.waiting);
       case 'upstream':
-        onState(m['up'] == true ? Link.live : Link.waiting);
+        onState(m['refused'] == true ? Link.refused : m['up'] == true ? Link.live : Link.waiting);
     }
   }
 

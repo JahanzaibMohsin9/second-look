@@ -76,6 +76,19 @@ Every listener, frame request, timer and observer is created through one small c
 - Destroying the chart from inside one of its own events could crash the frame being built.
 - If the record behind As seen expired while it was open, the chart silently showed current data. It now leaves that view.
 
+- A new publication can repeat the exact prices of a previous one. Ignoring it entirely let a delayed older revision overwrite the newer observation. The series now advances its revision even when the drawing stays identical.
+- Counting the current minute toward elapsed coverage hid earlier gaps. We track the last occupied slot separately and count completed minutes against completed slots.
+- At hourly stock intervals, regular time ticks could all land outside trading hours. Coarse ticks now move to the next open with duplicate labels suppressed.
+- Closing the comparison initially restored a time span calculated at the narrower panel width. Repeated inspections changed the zoom. Resizing during a return now preserves the target candle spacing.
+
+## Why the comparison works this way
+
+A red candle turning green is memorable. The useful question is which price moved the result. The comparison keeps a shared scale while the reader scrubs, and splits the difference into the old open minus the new open, plus the new close minus the old close. Percentage attribution disappears when those contributions fight each other. An unreadable window gets no attribution.
+
+Find a flip searches only completed windows in view. It takes the smallest earlier shift with an opposite direction and skips flat candles, incomplete windows and gaps. It is an inspection shortcut. The selected cases cannot estimate a probability of future returns.
+
+In Chaos Lab an all-clear result alone concealed the severity of the problem. The reader can now inspect each discrepancy before and after repair. Each wider interval is recomputed with just that one minute replaced. A bucket still missing other minutes reports coverage, since it would be misleading to call its high or low unchanged.
+
 ## Next
 
 - Keep the As seen record on the server, so that it survives a reload.

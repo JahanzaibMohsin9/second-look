@@ -5,7 +5,7 @@ import type { ModelEvents } from '../src/core/model.ts'
 import { Series } from '../src/core/series.ts'
 import type { BarInput } from '../src/core/series.ts'
 import { simulate } from '../demo/_sim.ts'
-import { differences, referenceBars } from '../demo/_reference.ts'
+import { differences, referenceBars, repairImpact } from '../demo/_reference.ts'
 import type { Bar } from '../src/index.ts'
 
 /** The whole chart runs here without a browser: the model only produces drawing instructions. */
@@ -14,10 +14,10 @@ const M = 60_000
 const T0 = Date.UTC(2026, 0, 5, 12)
 const measure = (s: string): number => s.length * 6
 
-function setup(minutes = 600, intervalMs = 15 * M) {
+function setup(minutes = 600, intervalMs = 15 * M, motion = false) {
   const events: [keyof ModelEvents, unknown][] = []
   let dirty = 0
-  const model = new ChartModel({ intervalMs, measure, motion: false, emit: (n, p) => events.push([n, p]), invalidate: () => dirty++ })
+  const model = new ChartModel({ intervalMs, measure, motion, emit: (n, p) => events.push([n, p]), invalidate: () => dirty++ })
   const series = new Series({ stepMs: M })
   const bars: BarInput[] = Array.from({ length: minutes }, (_, i) => {
     const o = 10_000 + Math.round(Math.sin(i / 9) * 300)
@@ -306,4 +306,80 @@ test('small trackpad steps add up before the clock moves', () => {
   assert.equal(k(), 1)
   model.wheel(100, 0, -100)
   assert.equal(k(), 2)
+})
+
+test('replacing the chart during a repair replay never inherits inspection magnification', () => {
+  const { model, series, paint } = setup()
+  const spacing = model.spacing
+  for (let pass = 0; pass < 3; pass++) {
+    model.select(T0 - 15 * M)
+    model.openClock()
+    paint()
+    model.setSeries(series, 2)
+    paint()
+    assert.equal(model.spacing, spacing)
+    assert.equal(model.isInspecting, false)
+    assert.equal(model.follow, true)
+  }
+})
+
+test('find a genuine visible reversal and wrap without changing the viewport', () => {
+  const { model, paint } = setup()
+  const initial = model.visibleRange()
+  const hit = model.nextFlip(Infinity)!
+  assert.ok(hit)
+  assert.deepEqual(model.visibleRange(), initial)
+  model.select(hit.start)
+  const windows = model.reading().windows
+  assert.equal(windows[14 - hit.k].dir, -windows[14].dir!)
+  assert.deepEqual(model.nextFlip(-Infinity), hit)
+  model.setInterval(M)
+  paint()
+  assert.equal(model.nextFlip(Infinity), null)
+})
+
+test('linked cursor and fault marks also work on gaps and are cleared on series switch', () => {
+  const { model, series, paint } = setup(600, M)
+  const before = model.overlay()
+  model.setHighlights([T0 - M, T0 - M, 100])
+  model.setCrosshair(T0 - M)
+  const layer = model.overlay()
+  assert.ok(layer.some(op => op.op === 'rect' && op.tone === 'revised' && op.data.length === 8))
+  assert.ok(layer.some(op => op.op === 'line' && op.tone === 'cross'))
+  model.setSeries(series, 2)
+  paint()
+  assert.deepEqual(model.overlay(), before)
+})
+
+test('closing a side panel and interrupting the return cannot compound zoom', () => {
+  const { model, paint } = setup(600, 15 * M, true)
+  const original = model.spacing
+  model.select(T0 - 15 * M)
+  for (let i = 0; i < 3; i++) {
+    model.openClock()
+    model.resize(510, 400)
+    paint()
+    model.closeClock()
+    model.resize(800, 400)
+    paint()
+    if (i === 0) paint(T0 + 500)
+    if (i === 2) model.setInterval(5 * M)
+    if (i !== 1) assert.ok(Math.abs(model.spacing - original) < 0.00001)
+  }
+})
+
+test('one corrected minute can reverse, change a high or leave wider candles unchanged', () => {
+  const bars = Array.from({ length: 30 }, (_, i) => ({
+    time: T0 + i * M, open: 10, high: i === 8 ? 14 : 11, low: 9, close: 9,
+  }))
+  const fixed = { ...bars[2], high: 12, close: 11 }
+  assert.deepEqual(repairImpact(bars, fixed, T0 + 30 * M), [
+    { interval: '1m', effect: 'Direction reversed' },
+    { interval: '5m', effect: 'Changed high' },
+    { interval: '15m', effect: 'Unchanged' },
+    { interval: '1h · forming', effect: 'Unchanged' },
+  ])
+  const partial = repairImpact(bars.filter((_, i) => i !== 2 && i !== 6), fixed, T0 + 30 * M)
+  assert.equal(partial[1].effect, 'Gap filled')
+  assert.equal(partial[2].effect, '13 → 14 of 15 min')
 })

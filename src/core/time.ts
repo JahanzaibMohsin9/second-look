@@ -144,19 +144,21 @@ export function timeTicks(clock: TradingClock, start: number, end: number, msPer
   let local = floorTo(start + offset(start), step)
   // The loop runs over visible ticks only. The cap guards against absurd host input.
   for (let guard = 0; guard < 2000; guard++, local += step) {
-    const t = local - offset(local - offset(local))
+    let t = local - offset(local - offset(local))
     if (t >= end) break
     if (t < start) continue
     const closure = clock.within(t, t + 1)[0]
     if (closure) {
       // Jump over the closure instead of walking through it one step at a time.
       local = Math.max(local, floorTo(closure.end - 1 + offset(closure.end), step))
-      continue
+      // Midnight and noon can both be closed. Anchor coarse labels at session opens.
+      if (step < 12 * H || closure.end >= end) continue
+      t = closure.end
     }
     const axis = clock.toAxis(t)
     if (axis - previousAxis < wanted * 0.6) continue
     const day = Math.floor((t + offset(t)) / D)
-    const major = day !== previousDay && (step >= D || !Number.isNaN(previousDay))
+    const major = day !== previousDay && (step >= D || !!closure || !Number.isNaN(previousDay))
     ticks.push({ t, major, label: major || step >= D ? formatDay(t, offset) : formatClock(t, offset, step < M) })
     previousDay = day
     previousAxis = axis

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Under the hood · Second Look</title>
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'</script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="/">Second Look</a>
+    <nav aria-label="Pages">
+      <a href="/">Chart</a>
+      <a href="/lab">Chaos Lab</a>
+      <a href="/harness">Harness</a>
+      <a href="/flutter/">Flutter</a>
+      <a href="/docs" aria-current="page">Under the hood</a>
+    </nav>
+  </header>
+<main class="page docs">
+  <small class="eyebrow">Inside Second Look</small>
+  <h1>One chart, two clocks.</h1>
+  <p class="lede">Market time tells us where a price belongs. The time it appeared on screen tells us what the viewer could have known. We keep both so you can compare the original view with later repairs.</p>
+  <div class="controls"><a href="/?example=1">See the reversal →</a><a href="/lab">Break the feed</a><a href="/harness">Run browser checks</a><a href="https://github.com/JahanzaibMohsin9/second-look">Source on GitHub</a></div>
+  <div class="numbers"><div><strong>__SIZE__ KiB</strong><span>ES module, gzip</span></div><div><strong>Zero</strong><span>Chart dependencies</span></div><div><strong>128 frames</strong><span>Shared TS and Dart replay</span></div></div>
+  <h2>Why a candle flips</h2>
+  <p>A candle measures close minus open. Moving the window one minute earlier can include a surge at the start and remove a fall at the end. For the 12 December BTC/USD example, the lower opening price adds 75.52 to the measured move. The higher close adds 10.45. Together they turn −73.51 into +12.46.</p>
+  <p>Each alternative contains the pinned minute. The windows overlap. Their colors describe sensitivity to timing and cannot predict the next price. Our <a href="https://github.com/JahanzaibMohsin9/second-look/blob/main/scripts/sensitivity.mjs">random price experiment</a> produced a similar reversal rate.</p>
+  <h2>Use your own data</h2>
+  <pre>&lt;div id="chart" style="height:340px"&gt;&lt;/div&gt;
+&lt;script type="module"&gt;
+  import { createChart } from 'https://jahan-charts.duckdns.org/lib/second-look.js'
+  const chart = createChart(document.getElementById('chart'), { interval: '1m' })
+  const series = chart.setSeries({ id: 'DEMO', precision: 2 })
+  const t = Math.floor(Date.now() / 60000) * 60000
+  series.setHistory([{ time: t - 60000, open: 99, high: 103, low: 98, close: 102 }])
+  series.push({ time: t, price: 101.5, seq: 1 })
+  // When the host unmounts, stop its feed and call chart.destroy()
+&lt;/script&gt;</pre>
+  <p>Use UTC milliseconds and decimal prices. Supply minute bars in any order. Use <code>patchHistory</code> for corrections and supply increasing revisions when available. The <a href="/harness">editable harness</a> also demonstrates iframe and plain script integration.</p>
+  <h2>From a price to a pixel</h2>
+  <table><tbody>
+    <tr><th>Relay</th><td>Holds credentials, sequences arrivals, replays disconnects and requests published bars. Sequence within a tied timestamp describes receipt order only.</td></tr>
+    <tr><th>Core</th><td>Stores integer prices, merges updates, rebuilds affected aggregates and maps time and price to coordinates. Compiles without browser types.</td></tr>
+    <tr><th>Scene</th><td>Emits six kinds of drawing operations for the visible region. The crosshair has its own overlay.</td></tr>
+    <tr><th>Host</th><td>Canvas 2D handles web painting. A separate Dart implementation drives Flutter CustomPainter. Their recorded gestures and drawing instructions are checked against the same fixtures.</td></tr>
+  </tbody></table>
+  <div class="controls"><a href="/flutter/">Open Flutter</a><a href="/flutter/second-look.apk">Download Android APK (ARM64)</a><a href="/embed?symbol=BTC/USD&amp;interval=5m">Embedded view</a></div>
+  <h2>What the checks establish</h2>
+  <p>The browser harness measures work inside animation callbacks and counts owned resources during 200 mount and destroy cycles. Device speed and browser compositing affect actual latency. The simulation compares OHLC against an independent calculation. When prices are lost, only published data can repair the bar.</p>
+  <p>As seen lasts for the current session within a bounded record. History alone cannot reproduce a previous screen. Raw series stay inside the chart instance. Anyone receiving prices in a browser can still inspect the network traffic.</p>
+  <div class="controls"><a href="https://github.com/JahanzaibMohsin9/second-look/blob/main/docs/RESEARCH.md">Research</a><a href="https://github.com/JahanzaibMohsin9/second-look/blob/main/docs/DECISIONS.md">Design decisions</a></div>
+</main>
+</body>
+</html>

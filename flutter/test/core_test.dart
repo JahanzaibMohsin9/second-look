@@ -10,6 +10,20 @@ final fixtures = jsonDecode(File('../fixtures/core.json').readAsStringSync()) as
 Bar bar(List<dynamic> r) => Bar(r[0], r[1], r[2], r[3], r[4], revision: r[5]);
 
 void main() {
+  test('unchanged publications advance revisions and initial history respects its limit', () {
+    final s = Series(60000, maxBars: 1)..reset([const Bar(0, 9, 9, 9, 9), const Bar(60000, 10, 11, 9, 10, revision: 1)]);
+    expect(s.size, 1);
+    expect(s.merge([const Bar(60000, 10, 11, 9, 10, revision: 3), const Bar(60000, 10, 11, 9, 9, revision: 2)]), 0);
+    expect(s.data.bars.last.c, 10);
+  });
+
+  test('a forming bar cannot fill an earlier gap', () {
+    final s = Series(60000)..reset([const Bar(0, 9, 9, 9, 9), const Bar(120000, 9, 9, 9, 9, isFinal: false)]);
+    final clock = TradingClock();
+    final candles = Candles(300000)..rebuild(s.data, 60000, clock);
+    expect(candles.missing(0, 60000, clock, 150000), 1);
+  });
+
   for (final c in (fixtures['cases'] as List).cast<Map<String, dynamic>>()) {
     test('matches the TypeScript core, feed ${c['seed']}', () {
       final interval = c['intervalMs'] as int;

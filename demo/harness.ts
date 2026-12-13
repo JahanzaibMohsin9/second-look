@@ -172,37 +172,46 @@ async function workPerFrame(act: (i: number) => void, count: number): Promise<nu
     fn(t)
     spent.push(performance.now() - from)
   })
-  for (let i = 0; i < count; i++) {
-    act(i)
-    await new Promise((done) => real.call(window, done))
+  try {
+    for (let i = 0; i < count; i++) {
+      act(i)
+      await new Promise((done) => real.call(window, done))
+    }
+    return spent
+  } finally {
+    window.requestAnimationFrame = real
   }
-  window.requestAnimationFrame = real
-  return spent
 }
 
 const CHECKS: [string, () => Promise<Result>][] = [
   ['Create, use and destroy 200 charts', async () => {
-    const watch = watchBrowser()
     const bars = makeBars(300)
     const box = $('bench')
     let during = 0
-    for (let i = 0; i < 200; i++) {
-      const chart = createChart(box, { interval: '5m', theme, now: () => END })
-      const series = chart.setSeries({ id: 'x' })
-      series.setHistory(bars)
-      series.push({ time: END, price: 50_000, seq: 1 })
-      chart.select(END - 30 * M)
-      if (i % 2) chart.openClock()
-      during = Math.max(during, watch.open().listeners)
-      if (i % 20 === 0) await nextFrame()
-      chart.destroy()
-      chart.destroy()
+    const watch = watchBrowser()
+    try {
+      for (let i = 0; i < 200; i++) {
+        const chart = createChart(box, { interval: '5m', theme, now: () => END })
+        try {
+          const series = chart.setSeries({ id: 'x' })
+          series.setHistory(bars)
+          series.push({ time: END, price: 50_000, seq: 1 })
+          chart.select(END - 30 * M)
+          if (i % 2) chart.openClock()
+          during = Math.max(during, watch.open().listeners)
+          if (i % 20 === 0) await nextFrame()
+        } finally {
+          chart.destroy()
+          chart.destroy()
+        }
+      }
+      await nextFrame()
+      const open = watch.open()
+      const left = Object.values(open).reduce((a, b) => a + b, 0) + box.childElementCount
+      return { ok: left === 0 && during > 0, text: left ? `Left behind: ${JSON.stringify(open)}` : 'No listeners, frames, timers, observers or elements left', measured: `${left} left` }
+    } finally {
+      watch.restore()
     }
-    await nextFrame()
-    const open = watch.open()
-    watch.restore()
-    const left = Object.values(open).reduce((a, b) => a + b, 0) + box.childElementCount
-    return { ok: left === 0 && during > 0, text: left ? `Left behind: ${JSON.stringify(open)}` : 'No listeners, frames, timers, observers or elements left', measured: `${left} left` }
   }],
   ['Load 100,000 one-minute bars', async () => {
     const bars = makeBars(100_000)
@@ -228,9 +237,9 @@ const CHECKS: [string, () => Promise<Result>][] = [
     }, 120)
     chart.destroy()
     const worst = p95(spent)
-    return { ok: worst < 16.7, text: '95% of frames finish within this time (16.7 ms is the limit for 60 per second)', measured: ms(worst) }
+    return { ok: worst < 16.7, text: '95th percentile of chart callback time', measured: ms(worst) }
   }],
-  ['1,000 live prices per second', async () => {
+  ['17 prices per frame (1,020/s at 60 Hz)', async () => {
     const chart = createChart($('bench'), { interval: '1m', theme, now: () => END + 1000 })
     const series = chart.setSeries({ id: 'x' })
     series.setHistory(makeBars(10_000))
@@ -240,20 +249,26 @@ const CHECKS: [string, () => Promise<Result>][] = [
       for (let k = 0; k < 17; k++) series.push({ time: END, price: 50_000 + next() * 40, seq: ++seq })
     }, 120)
     chart.destroy()
-    return { ok: spent.length <= 122 && p95(spent) < 16.7, text: `${seq} prices drawn in ${spent.length} frames`, measured: ms(p95(spent)) }
+    return { ok: spent.length > 0 && spent.length <= 122 && p95(spent) < 16.7, text: `${seq} prices processed in ${spent.length} callbacks`, measured: ms(p95(spent)) }
   }],
   ['Resize 100 times', async () => {
     const chart = createChart($('bench'), { interval: '15m', theme, now: () => END })
     chart.setSeries({ id: 'x' }).setHistory(makeBars(5000))
     await nextFrame()
     const before = chart.describe().visible.end
-    const from = performance.now()
-    for (let i = 0; i < 100; i++) chart.resize(300 + (i % 10) * 40, 200 + (i % 7) * 20)
-    const spent = (performance.now() - from) / 100
-    const blank = isBlank()
-    const after = chart.describe().visible.end
+    let total = 0
+    let blank = false
+    let shifted = false
+    for (let i = 0; i < 100; i++) {
+      const from = performance.now()
+      chart.resize(300 + (i % 10) * 40, 200 + (i % 7) * 20)
+      total += performance.now() - from
+      blank ||= isBlank()
+      shifted ||= before !== chart.describe().visible.end
+    }
+    const spent = total / 100
     chart.destroy()
-    return { ok: !blank && before === after, text: blank ? 'A resize left a blank frame' : 'Never blank, and the latest candle stays at the right edge', measured: `${ms(spent)} each` }
+    return { ok: !blank && !shifted, text: blank ? 'A resize left a blank frame' : shifted ? 'The right edge moved' : 'Never blank, and the latest candle stays at the right edge', measured: `${ms(spent)} each` }
   }],
   ['Pass seconds instead of milliseconds', async () => {
     const chart = createChart($('bench'), { theme })
@@ -288,8 +303,14 @@ function isBlank(): boolean {
 
 $('checks').onclick = async () => {
   const button = $<HTMLButtonElement>('checks')
-  button.disabled = true
+  const controls = [button, ...['run', 'destroy', 'reset'].map(id => $<HTMLButtonElement>(id))]
+  for (const control of controls) control.disabled = true
   stop()
+  say('Playground paused during checks.')
+  let passed = 0
+  const summary = $('summary')
+  summary.textContent = 'Running checks…'
+  summary.className = ''
   const body = $('results')
   body.replaceChildren()
   for (const [name, check] of CHECKS) {
@@ -304,11 +325,14 @@ $('checks').onclick = async () => {
     body.append(row)
     await nextFrame()
     const result = await check().catch((error): Result => ({ ok: false, text: String(error), measured: '' }))
+    if (result.ok) passed++
     cells[1].textContent = `${result.ok ? 'Pass' : 'Fail'}. ${result.text}`
     cells[1].className = result.ok ? '' : 'down'
     cells[2].textContent = result.measured
   }
-  button.disabled = false
+  summary.textContent = `${passed} of ${CHECKS.length} checks passed`
+  summary.className = passed === CHECKS.length ? 'up' : 'down'
+  for (const control of controls) control.disabled = false
   run()
 }
 run()

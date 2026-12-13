@@ -5,22 +5,26 @@ A small candlestick chart library, written from scratch, that answers one extra 
 **Live demo: https://jahan-charts.duckdns.org** (no login)<br>
 **The same chart in Flutter: https://jahan-charts.duckdns.org/flutter/** or as an [Android app](https://jahan-charts.duckdns.org/flutter/second-look.apk) (16 MB, 64-bit ARM)
 
-![A 15-minute BTC/USD candle opened into its minutes](docs/images/clock.png)
+![A 15-minute BTC/USD candle opened into its minutes, next to the same candle started one minute earlier](docs/images/clock.png)
+
+[90-second demo guide](docs/DEMO.md) · [Design decisions](docs/DECISIONS.md) · [Research](docs/RESEARCH.md)
 
 On 12 December 2026, the 21:45 candle of BTC/USD on Binance fell by 73.51. Start the same 15 minutes one minute earlier and it rises by 12.46. Of the 15 possible starting minutes, 14 go up and only the usual one goes down. [Open that candle in the demo.](https://jahan-charts.duckdns.org/?example=1)
 
 | | |
 |---|---|
-| Size | 18.7 KiB gzipped, no runtime dependencies |
+| Size | 19.5 KiB gzipped ES module, zero chart dependencies |
 | Core | TypeScript, compiled with browser types switched off |
-| Flutter | A complete port with a live app for Android, web and Windows. No WebView |
-| Tests | 39 in Node, 71 in Flutter, 7 in your own browser |
+| Flutter | Dart core and CustomPainter with an example for Android, web and Windows |
+| Tests | 50 in Node, 73 in Flutter, 7 in your own browser |
 
-## What it does that others do not
+## What to try
 
 **Shift the Clock.** Double-click a candle to open it into its minutes, then slide the starting minute. The strip under the chart shows the result of every possible start. A start that needs a missing minute is shown as unreadable, never guessed. *Fragile candles* applies the same test to everything on screen and hollows out the candles whose direction depends on the clock.
 
-**As seen.** Live candles get corrected after they close: a late minute arrives, or the published bar replaces the one built from live prices. Hold the button to see the candle exactly as it was painted at its close, next to what is known now. Candles that closed before the page was open say that there is no record. The same record tells you what changed while you were away or offline.
+**Find a flip.** Search visible candles for a reversal, then compare the two candles on one scale. The example moves from −73.51 to +12.46 because the open drops by 75.52 and the close rises by 10.45. The lower starting price accounts for 88% of the difference. When the two effects oppose each other the chart shows both amounts and omits that percentage.
+
+**As seen.** A late minute or a published bar can correct a live candle after the close. Hold the button to see the candle exactly as it was painted at its close, next to what is known now. Candles that closed before the page was open say that there is no record. The same record tells you what changed while you were away or offline.
 
 It also does the expected work: live updates, pan, zoom, pinch, crosshair, price axis scaling, 1m to 1h intervals, keyboard control, light and dark themes, screen reader text.
 
@@ -66,7 +70,9 @@ You supply one-minute bars. Longer candles are built from them. Times are UTC mi
 | `bars(from?, to?)` | Read back a copy |
 | `diagnostics()` | Input that was refused, with reasons |
 | `openClock()`, `shiftClock(k)`, `setSteadiness(on)` | Shift the Clock from code |
-| `setAsSeen(on)`, `compare()` | As seen from code |
+| `nextFlip(before?)` | Find the previous reversal in view, wrapping once. Returns `{start, k}` or `null` |
+| `setAsSeen(on)`, `isAsSeen`, `compare()` | Show or inspect recorded state |
+| `setHighlights(times)`, `setCrosshair(time)` | Mark time slots and link cursors between charts. Clear with `[]` and `null` |
 | `describe()`, `resources()` | What is on screen, and what is held |
 
 ## What happens when the feed misbehaves
@@ -76,13 +82,16 @@ You supply one-minute bars. Longer candles are built from them. Times are UTC mi
 | Same message twice | Nothing changes the second time |
 | Messages out of order | Open and close follow `seq`, high and low do not depend on order |
 | Late correction | The published bar wins. An older `revision` cannot overwrite a newer one |
+| Refused subscription | History stays visible. The symbol is never labelled live |
 | Missing minutes | The gap keeps its width and is hatched. Candles that lack minutes are hatched too |
 | Disconnect | The relay replays what was missed. If it cannot, history is fetched again |
 | Lost messages | Cannot be detected from what arrived. Published bars repair them about a minute later |
 | Symbol switched while history loads | The old handle no longer does anything, so the late response is harmless |
 | Market closed | Folded only when the host declares it. Undeclared gaps stay visible |
 
-[The Chaos Lab](https://jahan-charts.duckdns.org/lab) lets you cause these faults and compares the result with a separate calculation that shares no code with the library.
+[The Chaos Lab](https://jahan-charts.duckdns.org/lab) lets you cause these faults and compares the result with a separate calculation that shares no code with the library. Step through mismatches and isolate the effect of a single published minute on the 1m, 5m, 15m and 1h candles.
+
+![Two charts of the same simulated market. The faulty one shows a hatched gap where four minutes were lost](docs/images/lab.png)
 
 ## How it is built
 
@@ -112,7 +121,7 @@ chart.dispose();
 
 `flutter/lib` is the chart and `flutter/example` is the live app. To prove that the port behaves the same, the TypeScript chart records a session: drags, pinches, scrolling, live prices, a lost minute, a disconnect, corrections and Shift the Clock. The Dart chart replays it and has to produce the same 128 pictures, number for number (`fixtures/session.json`). Both also run the same 60 damaged feeds.
 
-Not in the Flutter version: the Chaos Lab, the harness page, and spoken descriptions of single candles.
+The web demo adds a reversal finder, side-by-side comparison, linked chart cursors, Chaos Lab, the harness and spoken candle descriptions. Both apps support shifting the clock, inspecting price contributions and replaying corrections.
 
 Reasons and rejected ideas are in [docs/DECISIONS.md](docs/DECISIONS.md). How TradingView's library, Highcharts, ECharts, amCharts, uPlot and D3 treat the same damaged feed is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
@@ -125,13 +134,14 @@ npm install
 cp .env.example .env     # add your key
 npm run build
 npm start                # http://localhost:8787
+# Open /?example=1, /lab, /harness and /docs on that server.
 ```
 
 ```sh
-npm test                 # 39 tests
+npm test                 # 50 tests
 npm run check            # types, including the core without browser types
 node scripts/soak.mjs    # follow live data through forced disconnects
-cd flutter && flutter test                  # 67 tests
+cd flutter && flutter test                  # 69 tests
 cd example && flutter test && flutter run   # 4 tests, then the live app
 ```
 
@@ -139,15 +149,16 @@ cd example && flutter test && flutter run   # 4 tests, then the live app
 
 ## Measured
 
-On a Windows desktop in Chromium. Run the same checks on [the harness page](https://jahan-charts.duckdns.org/harness) to get your own numbers. All seven also pass in Firefox and in WebKit, the engine of Safari (both driven by Playwright on Windows).
+Two local Windows runs in the in-app browser. Times vary by device. The [harness](https://jahan-charts.duckdns.org/harness) measures JavaScript drawing callbacks, excluding compositing and display latency.
 
 | Check | Result |
 |---|---|
-| Load 100,000 one-minute bars | 27 to 86 ms |
-| Pan and zoom across them, 95th percentile of work per frame | 1.3 ms |
-| About 1,000 live prices per second, 95th percentile | 0.9 ms |
+| Load 100,000 one-minute bars | 21–47 ms |
+| Pan and zoom across them, 95th percentile of work per frame | 1.20–1.50 ms |
+| 17 live prices per frame for 120 frames, 95th percentile | 0.80–1.00 ms |
 | Create, use and destroy 200 charts | 0 listeners, frames, timers or observers left |
-| 27 minutes of live BTC/USD through 25 forced disconnects (459 seconds offline) | Every finished minute equal to the published one |
+| 100 resizes | No blank frame or moved right edge observed |
+| BTC/USD, 284 quotes, 3 forced disconnects, 22 seconds offline | All 4 completed minutes matched published history after repair |
 
 ## Limits
 

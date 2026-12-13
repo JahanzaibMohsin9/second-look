@@ -1,7 +1,7 @@
 /** The whole build: three bundles, type declarations and the demo pages. */
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 
 process.chdir(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
@@ -27,6 +27,8 @@ await build({
   plugins: [{ name: 'use-published-library', setup: (b) => b.onResolve({ filter: /^second-look$/ }, () => ({ path: '/lib/second-look.js', external: true })) }],
 })
 for (const f of readdirSync('demo')) if (!f.endsWith('.ts')) cpSync(`demo/${f}`, `public/${f}`, { recursive: true })
+const size = (gzipSync(readFileSync('dist/second-look.js')).length / 1024).toFixed(1)
+writeFileSync('public/docs.html', readFileSync('demo/docs.html', 'utf8').replace('__SIZE__', size))
 cpSync('dist', 'public/lib', { recursive: true })
 // The Flutter app is optional here, because building it needs the Flutter SDK.
 const app = 'flutter/example/build'

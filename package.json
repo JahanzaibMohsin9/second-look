@@ -19,7 +19,8 @@
   "files": [
     "dist",
     "src",
-    "README.md"
+    "README.md",
+    "docs/*.md"
   ],
   "sideEffects": false,
   "scripts": {

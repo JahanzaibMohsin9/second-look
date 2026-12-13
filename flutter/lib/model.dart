@@ -98,7 +98,8 @@ class _Inspection {
 
 class _Easing {
   _Easing(this.fromL, this.fromR, this.toL, this.toR, this.then);
-  final double fromL, fromR, toL, toR;
+  final double fromL, fromR, toR;
+  double toL;
   final void Function()? then;
   double? start;
 }
@@ -176,6 +177,8 @@ class ChartModel {
   // ------------------------------------------------------------------ data
 
   void setSeries(Series? next, int decimals) {
+    _view = _View(0, intervalMs / _startSpacing);
+    _hovered = null;
     series = next;
     precision = decimals;
     clock = TradingClock();
@@ -260,9 +263,15 @@ class ChartModel {
 
   void resize(double w, double h) {
     if (w == width && h == height) return;
+    final oldWidth = plotWidth;
     width = math.max(0, w);
     height = math.max(0, h);
-    if (_inspecting != null) _frameInspection(false);
+    final e = _easing;
+    if (_inspecting != null) {
+      _frameInspection(false);
+    } else if (e != null) {
+      e.toL = e.toR - (e.toR - e.toL) * plotWidth / oldWidth;
+    }
     _invalidate();
   }
 
@@ -504,6 +513,7 @@ class ChartModel {
   bool openClock() {
     if (clockBlocker() != null) return false;
     if (_inspecting == null) {
+      _finishReturn();
       _inspecting = _Inspection(reading().standard, _view, follow, _range, _manualRange);
       _manualRange = null;
       _setFollow(false);
@@ -543,9 +553,17 @@ class ChartModel {
     _moveView(a - pad, b + pad, ease);
   }
 
+  void _finishReturn() {
+    final e = _easing;
+    if (e != null && e.then != null) _moveView(e.toL, e.toR, false, e.then);
+  }
+
   void _leaveInspection(bool ease) {
     final saved = _inspecting;
-    if (saved == null) return;
+    if (saved == null) {
+      if (!ease) _finishReturn();
+      return;
+    }
     _inspecting = null;
     _range = saved.range;
     _manualRange = saved.manual;

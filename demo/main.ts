@@ -1,3 +1,4 @@
+import { clearComparison, compareWindows, drawPair } from './_comparison.ts'
 import { createChart } from 'second-look'
 import type { Bar, CandleInfo, ChartEvents, SeriesHandle } from '../src/index.ts'
 import { Feed, fetchHistory, toBars } from './_feed.ts'
@@ -11,7 +12,7 @@ const EXAMPLE = Date.UTC(2026, 11, 12, 21, 45)
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 const params = new URLSearchParams(location.search)
 const symbolSelect = $<HTMLSelectElement>('symbol')
-const status = $('status')
+const status = $<HTMLButtonElement>('status')
 const actions = $('actions')
 
 let replayNow: number | null = null
@@ -22,6 +23,9 @@ let handle: SeriesHandle | null = null
 let feed: Feed | null = null
 let feedState: FeedState = { link: 'loading', lastQuoteAt: null }
 let request = 0
+let previous = { symbol, interval }
+let retry: ReturnType<typeof setTimeout> | undefined
+let pending: AbortController | null = null
 let example: { stage: 'plain' | 'withheld' | 'restored'; bars: Bar[] } | null = null
 let selected: CandleInfo | null = null
 let clock: ChartEvents['clock'] = null
@@ -114,22 +118,43 @@ function bindHold(button: HTMLButtonElement): void {
 
 // ---------------------------------------------------------------- inspector
 
+function findFlip(): void {
+  const hit = chart.nextFlip(selected?.start)
+  if (!hit) {
+    notify('No completed reversal in view. Zoom out or try another interval.')
+    return
+  }
+  $('notice').hidden = true
+  if (chart.select(hit.start)) {
+    openClock()
+    chart.shiftClock(hit.k)
+  }
+}
+
 function render(): void {
   const title = $('title')
   const detail = $('detail')
+  asSeen = chart.isAsSeen
+  const fragile = $('fragile').getAttribute('aria-pressed') === 'true'
+  $('fragile').hidden = !!clock
+  $('comparison').hidden = $('legend').hidden = !clock
+  document.body.classList.toggle('reading', !!clock)
+  $('kicker').textContent = clock ? 'Shift the clock' : selected ? 'Pinned candle' : fragile ? 'Fragile candles' : 'Explore the data'
   if (clock) return renderClock(title, detail)
   if (selected) return renderSelected(title, detail, selected)
-  if ($('fragile').getAttribute('aria-pressed') === 'true') {
-    const { judged, fragile } = chart.visibleSteadiness()
-    write(title, judged ? `${fragile} of ${judged} candles on screen change colour` : 'One-minute candles cannot be split further')
-    write(detail, judged
-      ? 'Hollow candles point the other way, or nowhere, for at least one other starting minute. Random prices do this almost as often, so it is a limit of candles and not a signal.'
-      : 'Choose a longer interval to see which candles depend on where the clock starts.')
+  if (fragile) {
+    const { judged, fragile: count } = chart.visibleSteadiness()
+    write(title, judged ? count + ' of ' + judged + ' visible candles change direction or turn flat' : 'No comparable candles in view')
+    write(detail, judged ? 'Hollow bodies depend on the start time. Random prices do this almost as often.' : 'Use a longer interval with enough completed minutes.')
   } else {
-    write(title, 'Pick a candle to check it')
-    write(detail, 'Click any candle, or open a real one that turns from red to green when the clock moves by one minute.')
+    write(title, 'Can one minute turn a red candle green?')
+    write(detail, 'Select a candle to inspect it, or shift the start of a real BTC/USD candle by one minute.')
   }
-  showActions([{ id: 'example', text: 'Show the real example', main: true, run: () => void openExample() }])
+  const list: Action[] = []
+  if (!example && chart.interval > M && handle) list.push({ id: 'find', text: 'Find a flip', run: findFlip })
+  list.push(example ? { id: 'live', text: 'Back to live', main: true, run: returnLive } :
+    { id: 'example', text: 'See the reversal →', main: true, run: () => void openExample() })
+  showActions(list)
 }
 
 function renderSelected(title: HTMLElement, detail: HTMLElement, c: CandleInfo): void {
@@ -159,8 +184,9 @@ function renderSelected(title: HTMLElement, detail: HTMLElement, c: CandleInfo):
   write(detail, ...pieces)
   const list: Action[] = []
   if (c.end - c.start > M) list.push({ id: 'open', text: 'Shift the clock', main: true, run: openClock })
-  list.push({ id: 'seen', text: `As seen at ${clockText(c.end)}`, hold: true, pressed: asSeen, disabled: !recorded })
-  if (example) list.push({ id: 'live', text: 'Back to live', run: () => void load(symbol) })
+  if (recorded) list.push({ id: 'seen', text: 'As seen at ' + clockText(c.end), hold: true, pressed: asSeen })
+  if (!example && chart.interval > M) list.push({ id: 'find', text: 'Next flip', disabled: asSeen, run: findFlip })
+  if (example) list.push({ id: 'live', text: 'Back to live', run: returnLive })
   else list.push({ id: 'clear', text: 'Deselect', run: () => chart.select(null) })
   showActions(list)
 }
@@ -180,29 +206,50 @@ function openClock(): void {
 function renderClock(title: HTMLElement, detail: HTMLElement): void {
   const { reading, current } = clock!
   const standard = reading.windows[reading.n - 1 - reading.standard]
-  const at = `Start at ${clockText(current.start)}: `
-  if (current.dir === null) {
-    const why = current.status === 'future' ? 'not finished yet' : current.status === 'session' ? 'crosses a market closure' : `cannot be read without ${current.missing.slice(0, 3).map(clockText).join(', ')}${current.missing.length > 3 ? ' and more' : ''}`
-    write(title, at, { text: why, tone: 'late' })
-  } else write(title, at, { text: moved(current.o!, current.c!), tone: tone(current.dir) })
-
-  const counts: Piece[] = [`Of ${reading.n} possible starting minutes, `, { text: `${reading.up} go up`, tone: 'up' }, ', ', { text: `${reading.down} go down`, tone: 'down' }]
-  if (reading.flat) counts.push(`, ${reading.flat} end flat`)
-  if (reading.unknown) counts.push(', ', { text: `${reading.unknown} cannot be read`, tone: 'late' })
-  counts.push('. ')
-  if (current === standard || current.k === reading.standard) counts.push(`This is the usual ${interval} candle.`)
-  else if (current.dir !== null && standard.dir !== null) counts.push(`Compared with the usual candle, the open is ${price(current.o!)} instead of ${price(standard.o!)} and the close is ${price(current.c!)} instead of ${price(standard.c!)}.`)
-  if (asSeen) counts.unshift({ text: `As known at ${clockText(selected?.end ?? current.end)}. `, tone: 'late' })
-  write(detail, ...counts)
-
+  const replayCandle = selected?.start === EXAMPLE && interval === '15m' && reading.standard === 0 ? example : null
+  compareWindows(reading, current, page?.precision ?? 2)
+  $('comparison-label').textContent = asSeen ? 'As seen at ' + clockText(selected!.end) : 'Candle comparison'
+  $('clock-date').textContent = dayText(current.start) + ' · UTC'
+  const totals: Piece[] = [{ text: reading.up + ' up', tone: 'up' }, '  ·  ', { text: reading.down + ' down', tone: 'down' }]
+  if (reading.flat) totals.push('  ·  ' + reading.flat + ' flat')
+  if (reading.unknown) totals.push('  ·  ', { text: reading.unknown + ' unknown', tone: 'late' })
+  write($('counts'), ...totals)
+  const difference = current.k - reading.standard
+  const shift = Math.abs(difference) + ' min ' + (difference > 0 ? 'earlier' : 'later')
+  const before = standard.dir === null ? 'unknown' : moved(standard.o!, standard.c!)
+  const after = current.dir === null ? 'unknown' : moved(current.o!, current.c!)
+  const closest = reading.windows.filter(w => w.dir !== null && standard.dir !== null && w.dir * standard.dir < 0)
+    .sort((a, b) => Math.abs(a.k - reading.standard) - Math.abs(b.k - reading.standard))[0]
+  $('kicker').textContent = (asSeen ? 'As seen · ' : example ? 'Historical replay · ' : '') + interval + ' candle' +
+    (current.provisional || standard.provisional ? ' · provisional' : '')
+  if (current.dir === null || standard.dir === null) {
+    const win = current.dir === null ? current : standard
+    const why = win.status === 'future' ? 'Window still forming' : win.status === 'session' ? 'Outside trading hours' :
+      'Missing ' + win.missing.slice(0, 3).map(clockText).join(', ') + (win.missing.length > 3 ? '…' : '') + ' UTC'
+    write(title, { text: why, tone: 'late' })
+    write(detail, replayCandle && win.missing.includes(EXAMPLE - M) ? 'This replay withholds one minute. The standard candle survives, but 14 alternative starts need that minute.' :
+      'The chart leaves incomplete windows unresolved.')
+  } else {
+    write(title, difference ? shift + '  ·  ' : 'Standard  ·  ', { text: before, tone: tone(standard.dir) },
+      ...(difference ? [' → ', { text: after, tone: tone(current.dir) }] : []))
+    const note = closest ? 'Nearest reversal at ' + clockText(closest.start) + ' UTC.' : 'No opposite direction among the readable starts.'
+    write(detail, replayCandle?.stage === 'restored' && !asSeen ? '21:44 restored. Hold As seen to inspect the missing minute.' :
+      replayCandle?.stage === 'withheld' || asSeen && replayCandle ? 'The simulated gap blocks 14 other starting times.' :
+      note + ' ' + (difference && Math.abs(difference) === 1 ?
+        clockText(difference > 0 ? current.start : standard.end) + ' enters, ' + clockText(difference > 0 ? current.end : standard.start) + ' leaves.' : 'Every window contains the pinned minute.'))
+  }
   const list: Action[] = [
     { id: 'earlier', text: 'Earlier', disabled: current.k >= reading.n - 1, run: () => chart.shiftClock(current.k + 1) },
     { id: 'later', text: 'Later', disabled: current.k <= 0, run: () => chart.shiftClock(current.k - 1) },
   ]
-  if (example) {
-    if (example.stage === 'withheld') list.push({ id: 'minute', text: 'Let 21:44 arrive', main: true, run: () => void restoreMinute() })
-    else list.push({ id: 'minute', text: 'Replay without 21:44', run: () => void withholdMinute() })
-    if (example.stage === 'restored') list.push({ id: 'seen', text: 'As seen at 22:00', hold: true, pressed: asSeen })
+  if (closest && !example) list.push({ id: 'nearest', text: 'Nearest flip', disabled: current.k === closest.k, run: () => chart.shiftClock(closest.k) })
+  if (replayCandle) {
+    if (replayCandle.stage === 'withheld') list.push({ id: 'minute', text: 'Restore 21:44', main: true, run: () => void restoreMinute() })
+    else if (replayCandle.stage === 'plain') list.push({ id: 'minute', text: 'Remove 21:44', run: () => void withholdMinute() })
+  }
+  const since = chart.describe().recordedSince
+  if (example?.stage !== 'withheld' && selected && selected.end <= (replayNow ?? Date.now()) && since !== null && since <= selected.end) {
+    list.push({ id: 'seen', text: 'As seen at ' + clockText(selected.end), hold: true, pressed: asSeen })
   }
   list.push({ id: 'done', text: 'Done', run: () => chart.closeClock() })
   showActions(list)
@@ -212,13 +259,25 @@ function renderClock(title: HTMLElement, detail: HTMLElement): void {
 
 const painted = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
 
+function returnLive(): void {
+  chooseInterval(previous.interval)
+  symbolSelect.value = previous.symbol
+  void load(previous.symbol)
+}
+
 async function openExample(): Promise<void> {
+  if (!example) previous = { symbol, interval }
   const mine = ++request
   closeFeed()
-  setStatus('loading', 'Loading the example')
+  pending = new AbortController()
+  setStatus('loading', 'Loading example')
   try {
-    const history = await fetchHistory('BTC/USD', { before: EXAMPLE + 135 * M, limit: 600 })
+    const history = await fetchHistory('BTC/USD', { before: EXAMPLE + 135 * M, limit: 600, signal: pending.signal })
     if (mine !== request) return
+    const slots = history.bars.filter(b => b[0] >= EXAMPLE - 14 * M && b[0] < EXAMPLE + 15 * M)
+    if (slots.length !== 29 || slots.some(([time], i) => time !== EXAMPLE + (i - 14) * M)) {
+      throw new Error('Incomplete replay')
+    }
     page = history
     symbol = symbolSelect.value = 'BTC/USD'
     example = { stage: 'plain', bars: toBars(history.bars) }
@@ -227,17 +286,23 @@ async function openExample(): Promise<void> {
     handle = chart.setSeries({ id: 'BTC/USD example', precision: history.precision })
     handle.setHistory(example.bars)
     setStatus('paused', 'Recorded 12 Dec 2026')
-    chart.select(EXAMPLE)
     await painted()
+    if (mine !== request) return
+    chart.select(EXAMPLE)
     openClock()
+    chart.shiftClock(1)
   } catch {
-    if (mine === request) setStatus('failed', 'The example could not be loaded. Try again.')
+    if (mine === request) {
+      returnLive()
+      notify('The recording is unavailable. Try Find a flip on live history.')
+    }
   }
 }
 
 /** Replays the close of the candle as it would have looked with one minute missing from the feed. */
 async function withholdMinute(): Promise<void> {
   if (!example) return
+  const mine = ++request
   const { bars } = example
   example.stage = 'withheld'
   const gone = EXAMPLE - M
@@ -245,12 +310,15 @@ async function withholdMinute(): Promise<void> {
   handle = chart.setSeries({ id: 'BTC/USD example', precision: page!.precision })
   handle.setHistory(bars.filter((b) => b.time < replayNow! && b.time !== gone))
   await painted()
+  if (mine !== request) return
   replayNow = EXAMPLE + 15 * M
   handle.patchHistory(bars.filter((b) => b.time < replayNow! && b.time !== gone))
   await painted()
+  if (mine !== request) return
   replayNow += 2 * M
   chart.select(EXAMPLE)
   openClock()
+  chart.shiftClock(1)
 }
 
 async function restoreMinute(): Promise<void> {
@@ -264,7 +332,15 @@ async function restoreMinute(): Promise<void> {
 
 // ---------------------------------------------------------------- live
 
+function notify(message: string) {
+  $('notice-text').textContent = message
+  $('notice').hidden = false
+}
+
 function closeFeed(): void {
+  clearTimeout(retry)
+  pending?.abort()
+  $('notice').hidden = true
   feed?.stop()
   feed = null
 }
@@ -272,12 +348,13 @@ function closeFeed(): void {
 async function load(next: string): Promise<void> {
   const mine = ++request
   closeFeed()
+  pending = new AbortController()
   example = null
   replayNow = null
   symbol = next
   setStatus('loading', 'Loading')
   try {
-    const history = await fetchHistory(next)
+    const history = await fetchHistory(next, { signal: pending.signal })
     if (mine !== request) return
     page = history
     handle = chart.setSeries({ id: next, precision: history.precision, journalLimit: 20_000 })
@@ -287,15 +364,23 @@ async function load(next: string): Promise<void> {
       showFeed()
     })
     feed.start(history)
+    render()
   } catch {
     if (mine !== request) return
     setStatus('failed', 'No connection. Retrying.')
-    setTimeout(() => mine === request && void load(next), 4000)
+    retry = setTimeout(() => mine === request && void load(next), 4000)
   }
 }
 
 function setStatus(link: FeedState['link'], text: string): void {
+  const live = !!feed && !example && link !== 'loading' && link !== 'failed' && text !== 'Market closed'
+  status.disabled = !live
+  status.title = live ? (link === 'paused' ? 'Reconnect the live feed' : 'Pause this connection to test recovery') : text
   status.dataset.link = link
+  const quote = $('quote')
+  const latest = example || link === 'loading' ? null : chart.describe().last
+  const value = latest == null ? '' : price(latest)
+  if (quote.textContent !== value) quote.textContent = value
   if (status.textContent !== text) status.textContent = text
 }
 
@@ -304,6 +389,7 @@ function showFeed(): void {
   const { link, lastQuoteAt } = feedState
   const closed = page.closures.some((c) => c.start <= Date.now() && Date.now() < c.end)
   if (link === 'paused') return setStatus('paused', 'Disconnected. Reconnect')
+  if (link === 'failed') return setStatus('failed', 'History only')
   if (link === 'waiting') return setStatus('waiting', 'Reconnecting')
   if (link === 'loading') return setStatus('loading', 'Loading')
   if (closed) return setStatus('paused', 'Market closed')
@@ -336,12 +422,13 @@ for (const name of INTERVALS) {
 }
 
 chart.on('select', (c) => {
-  if (!c || !selected || c.start !== selected.start) asSeen = false
+  asSeen = chart.isAsSeen
   selected = c
   render()
 })
 chart.on('clock', (c) => {
   clock = c
+  if (!c) clearComparison()
   showLatest()
   render()
 })
@@ -364,7 +451,7 @@ chart.on('away', (r) => {
 $('notice-close').onclick = () => ($('notice').hidden = true)
 $('latest').onclick = () => {
   chart.scrollToLatest()
-  if (example) void load(symbol)
+  if (example) returnLive()
 }
 $('fragile').onclick = () => {
   const on = $('fragile').getAttribute('aria-pressed') !== 'true'
@@ -376,6 +463,7 @@ $('theme').onclick = () => {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
   document.documentElement.dataset.theme = next
   chart.setTheme(next)
+  drawPair()
 }
 status.onclick = () => {
   if (feedState.link === 'paused') feed?.resume()
@@ -384,15 +472,16 @@ status.onclick = () => {
 symbolSelect.onchange = () => void load(symbolSelect.value)
 setInterval(() => {
   showFeed()
-  if (!selected && !clock) render()
+  if (!selected && !clock && $('fragile').getAttribute('aria-pressed') === 'true') render()
 }, 1000)
 
 render()
 fetch('/api/symbols').then((r) => r.json()).then((list: { symbol: string; name: string; open: boolean }[]) => {
+  symbolSelect.replaceChildren()
   for (const s of list) symbolSelect.append(new Option(`${s.symbol}${s.open ? '' : ' (closed)'}`, s.symbol))
   if (!list.some((s) => s.symbol === symbol)) symbol = 'BTC/USD'
   symbolSelect.value = symbol
-}).catch(() => symbolSelect.append(new Option(symbol, symbol)))
+}).catch(() => symbolSelect.replaceChildren(new Option(symbol, symbol)))
 
 if (params.has('example')) void openExample()
 else void load(symbol)

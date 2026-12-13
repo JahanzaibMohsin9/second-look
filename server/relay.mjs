@@ -26,6 +26,8 @@ const provider = new Provider([process.env.TWELVE_DATA_EVENT_KEY, process.env.TW
 const epoch = Date.now()
 const books = new Map(Object.keys(SYMBOLS).map((s) => [s, new Book(epoch)]))
 let upstream = false
+let available = new Set()
+const linkFor = (symbol) => ({ up: upstream && available.has(symbol), refused: upstream && !available.has(symbol) })
 
 // ---------------------------------------------------------------- data
 
@@ -79,7 +81,7 @@ function scheduleRepair() {
 // ---------------------------------------------------------------- http
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ts': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.apk': 'application/vnd.android.package-archive' }
-const PAGES = { '/': 'index.html', '/lab': 'lab.html', '/harness': 'harness.html', '/embed': 'embed.html', '/flutter/': 'flutter/index.html' }
+const PAGES = { '/': 'index.html', '/lab': 'lab.html', '/harness': 'harness.html', '/docs': 'docs.html', '/embed': 'embed.html', '/flutter/': 'flutter/index.html' }
 
 const visitors = new Map()
 setInterval(() => visitors.clear(), 60_000).unref()
@@ -101,6 +103,11 @@ async function sendJson(req, res, status, body) {
   res.writeHead(status, headers).end(data)
 }
 
+// Keep the dated demo available after it ages out of the rolling live book.
+// Only this fixed window may bypass pagination. No arbitrary historical queries.
+const exampleEnd = Date.UTC(2026, 11, 13, 0, 0)
+let exampleBars
+
 async function history(req, res, url) {
   const symbol = url.searchParams.get('symbol')
   const info = SYMBOLS[symbol]
@@ -108,6 +115,12 @@ async function history(req, res, url) {
   const limit = Math.min(PAGE, Math.max(1, Number(url.searchParams.get('limit')) || PAGE))
   const before = Number(url.searchParams.get('before')) || Infinity
   const book = books.get(symbol)
+  if (symbol === 'BTC/USD' && before === exampleEnd && limit === 600 &&
+      (!book.bars.length || book.bars[0][0] > before - limit * 60_000)) {
+    const bars = exampleBars ?? await once('example', () => provider.bars(symbol, info.exchange, { size: limit, end: before - 60_000 }))
+    if (bars.length === limit) exampleBars = bars
+    return sendJson(req, res, 200, { symbol, ...info, cursor: book.cursor(), bars, more: false, closures: [] })
+  }
   await load(symbol)
   while (before !== Infinity && !book.complete && (book.bars[0]?.[0] ?? 0) > before - limit * 60_000) await loadOlder(symbol)
   // The cursor is read before the bars. Anything in between is delivered twice, never missed.
@@ -191,10 +204,12 @@ sockets.on('connection', (socket, req) => {
     const book = books.get(ask?.symbol)
     if (!book) return socket.close(1008, 'unknown symbol')
     release?.()
+    socket.symbol = ask.symbol
     const missed = book.since(Number(ask.epoch), Number(ask.seq))
     if (!missed) send({ type: 'reset' })
     else for (const event of missed) send(event)
-    send({ type: 'ready', epoch: book.epoch, seq: book.seq, upstream })
+    const { up, refused } = linkFor(ask.symbol)
+    send({ type: 'ready', epoch: book.epoch, seq: book.seq, upstream: up, refused })
     release = book.watch(send)
   })
 })
@@ -217,10 +232,12 @@ for (const symbol of books.keys()) {
 }
 provider.stream([...books.keys()], {
   onQuote: (symbol, time, price) => books.get(symbol)?.quote(time, price),
-  onState: (up) => {
+  onState: (up, accepted = new Set()) => {
     upstream = up
-    const message = JSON.stringify({ type: 'upstream', up })
-    for (const socket of sockets.clients) if (socket.readyState === 1) socket.send(message)
+    available = accepted
+    for (const socket of sockets.clients) {
+      if (socket.readyState === 1 && socket.symbol) socket.send(JSON.stringify({ type: 'upstream', ...linkFor(socket.symbol) }))
+    }
   },
 })
 scheduleRepair()

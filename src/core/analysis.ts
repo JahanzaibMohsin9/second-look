@@ -131,3 +131,17 @@ export function steadiness(bars: Columns, stepMs: number, intervalMs: number, bu
   }
   return { read, agree }
 }
+
+/** Decompose the change in close minus open. Work in whole price units before subtracting. */
+export function explainShift(standard: ClockWindow, shifted: ClockWindow, precision = 0) {
+  if (standard.dir === null || shifted.dir === null) return null
+  const scale = 10 ** precision
+  const opening = Math.round(standard.o! * scale) - Math.round(shifted.o! * scale)
+  const closing = Math.round(shifted.c! * scale) - Math.round(standard.c! * scale)
+  return {
+    opening: opening / scale, closing: closing / scale, difference: (opening + closing) / scale,
+    reversed: standard.dir * shifted.dir === -1,
+    // A share of the net change is misleading if the two effects cancel.
+    openingShare: opening * closing < 0 || opening + closing === 0 ? null : Math.round(100 * opening / (opening + closing)),
+  }
+}

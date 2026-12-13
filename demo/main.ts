@@ -31,6 +31,11 @@ let selected: CandleInfo | null = null
 let clock: ChartEvents['clock'] = null
 let asSeen = false
 let following = true
+type Range = { start: number; end: number }
+let measuring = false
+let anchor: Range | null = null
+let pinned: Range | null = null
+let beforeDrop: { interval: string; visible: Range } | null = null
 
 const chart = createChart($('chart'), {
   interval,
@@ -118,6 +123,102 @@ function bindHold(button: HTMLButtonElement): void {
 
 // ---------------------------------------------------------------- inspector
 
+// Freeze the last elapsed minute when the endpoint is a forming candle.
+function extent(c: CandleInfo): Range {
+  const through = Math.floor((replayNow ?? Date.now()) / M) * M + M
+  return { start: c.start, end: Math.min(c.end, Math.max(c.start + M, through)) }
+}
+
+function startMeasure(c: CandleInfo | null): void {
+  measuring = true
+  anchor = c && extent(c)
+  pinned = null
+  chart.setMeasurement(anchor)
+  render()
+}
+
+function endMeasure(): void {
+  measuring = false
+  beforeDrop = null
+  chart.setHighlights([])
+  anchor = pinned = null
+  chart.setMeasurement(null)
+  chart.select(null)
+}
+
+const percent = (n: number) => (n * 100).toFixed(1) + '%'
+const pct = (n: number) => (n * 100).toFixed(2) + '%'
+
+function renderMeasure(title: HTMLElement, detail: HTMLElement): void {
+  const range = pinned ?? anchor
+  const list: Action[] = []
+  if (!range) {
+    $('kicker').textContent = 'Measure a move'
+    write(title, 'Choose the first candle')
+    write(detail, 'Choose two candles in either order to measure return and the largest fall along the way.')
+  } else {
+    const result = chart.measurePath(range.start, range.end)!
+    const { start, end, have, expected, minimum, maximum, change, provisional } = result
+    const date = dayText(start) === dayText(end) ? '' : dayText(end) + ' '
+    $('kicker').textContent = dayText(start) + ' ' + clockText(start) + '–' + date + clockText(end) + ' UTC · ' +
+      have + '/' + expected + ' min' + (provisional ? ' · provisional' : '')
+    const drawdown = minimum === null || maximum === null ? 'unknown' :
+      pct(minimum) === pct(maximum) ? pct(maximum) : pct(minimum) + '–' + pct(maximum)
+    write(title, 'Return ', change === null ? 'unknown' : { text: (change > 0 ? '+' : '') + pct(change), tone: tone(change) },
+      '  ·  Max drawdown ' + drawdown)
+    const peak = result.peakTime, trough = result.troughTime
+    const stamp = (t: number) => (date ? dayText(t) + ' ' : '') + clockText(t)
+    write(detail, !pinned ? 'Choose another candle to extend this range, or keep just this candle.' :
+      minimum === null || maximum === null ? 'A gap or nonpositive price prevents reliable drawdown bounds.' :
+      peak === null || trough === null ? 'No fall from a prior peak in this range.' :
+      minimum === maximum ? 'Peak at ' + stamp(peak) + ' → trough at ' + stamp(trough) + ' UTC. Switch intervals to keep comparing the same minutes.' :
+      'The drop was at least ' + pct(minimum) + '. A ' + pct(maximum) + ' drop is possible if the high came first at ' + stamp(peak) + ' UTC.')
+    if (!pinned) list.push({ id: 'keep', text: 'Keep one candle', run: () => { pinned = anchor; render() } })
+    else {
+      if (beforeDrop) {
+        const back = beforeDrop
+        list.push({ id: 'back', text: 'Back to range', main: true, run: () => {
+          beforeDrop = null
+          chart.setHighlights([])
+          chooseInterval(back.interval)
+          chart.showRange(back.visible.start, back.visible.end)
+          render()
+        } })
+      } else if (peak !== null && trough !== null) {
+        list.push({ id: 'fall', text: 'Inspect drop', main: true, run: () => {
+          beforeDrop = { interval, visible: chart.describe().visible }
+          chooseInterval('1m')
+          chart.showRange(peak - 5 * M, trough + 6 * M)
+          // At one minute the core marks the peak and trough using the latest corrections.
+          render()
+        } })
+      }
+      list.push({ id: 'again', text: 'New range', run: () => { endMeasure(); startMeasure(null) } })
+    }
+  }
+  list.push({ id: 'cancel', text: 'Clear', run: endMeasure })
+  showActions(list)
+}
+
+function renderContext(): void {
+  const sample = chart.flipContext()
+  $('baseline').hidden = false
+  if (!sample) {
+    $('history-label').textContent = 'Same start'
+    $('history-value').textContent = $('random-value').textContent = '—'
+    $('method-result').textContent = 'Move the start earlier or later to compare different windows.'
+    return
+  }
+  const { reversed, checked, excluded, flat, randomRate, shift } = sample
+  $('history-label').textContent = checked ? reversed + ' of ' + checked + ' prior pairs flipped' : 'No eligible pairs'
+  $('history-value').textContent = checked ? percent(reversed / checked) : '—'
+  $('random-value').textContent = percent(randomRate)
+  $('method-result').textContent = 'For a start ' + Math.abs(shift) + ' min ' + (shift > 0 ? 'earlier' : 'later') +
+    ', ' + reversed + ' of ' + checked + ' earlier pairs reversed. ' + flat + ' included a flat move. ' +
+    excluded + ' skipped for gaps, closures or provisional data. We check up to 200 prior starts in loaded history.'
+}
+$('method').onclick = () => $<HTMLDialogElement>('method-dialog').showModal()
+
 function findFlip(): void {
   const hit = chart.nextFlip(selected?.start)
   if (!hit) {
@@ -141,16 +242,18 @@ function render(): void {
   document.body.classList.toggle('reading', !!clock)
   $('kicker').textContent = clock ? 'Shift the clock' : selected ? 'Pinned candle' : fragile ? 'Fragile candles' : 'Explore the data'
   if (clock) return renderClock(title, detail)
+  if (measuring) return renderMeasure(title, detail)
   if (selected) return renderSelected(title, detail, selected)
   if (fragile) {
     const { judged, fragile: count } = chart.visibleSteadiness()
     write(title, judged ? count + ' of ' + judged + ' visible candles change direction or turn flat' : 'No comparable candles in view')
-    write(detail, judged ? 'Hollow bodies depend on the start time. Random prices do this almost as often.' : 'Use a longer interval with enough completed minutes.')
+    write(detail, judged ? 'Hollow bodies depend on the start time. Open one to compare a specific shift against a random walk.' : 'Use a longer interval with enough completed minutes.')
   } else {
     write(title, 'Can one minute turn a red candle green?')
     write(detail, 'Select a candle to inspect it, or shift the start of a real BTC/USD candle by one minute.')
   }
   const list: Action[] = []
+  if (!example && handle) list.push({ id: 'measure', text: 'Measure', run: () => startMeasure(null) })
   if (!example && chart.interval > M && handle) list.push({ id: 'find', text: 'Find a flip', run: findFlip })
   list.push(example ? { id: 'live', text: 'Back to live', main: true, run: returnLive } :
     { id: 'example', text: 'See the reversal →', main: true, run: () => void openExample() })
@@ -161,6 +264,7 @@ function renderSelected(title: HTMLElement, detail: HTMLElement, c: CandleInfo):
   write(title, `${dayText(c.start)}, ${clockText(c.start)}–${clockText(c.end)} UTC: `, { text: moved(c.open, c.close), tone: tone(c.close - c.open) })
   const pieces: Piece[] = []
   const comparison = chart.compare()
+  if (c.end - c.start < chart.interval) pieces.push('Short candle at the session close. ')
   if (c.forming) pieces.push('This candle is still forming. ')
   else if (c.have < c.expected) pieces.push(`Only ${c.have} of its ${c.expected} minutes have arrived. `)
   else if (c.steady && c.steady.read > 1) {
@@ -183,7 +287,8 @@ function renderSelected(title: HTMLElement, detail: HTMLElement, c: CandleInfo):
   }
   write(detail, ...pieces)
   const list: Action[] = []
-  if (c.end - c.start > M) list.push({ id: 'open', text: 'Shift the clock', main: true, run: openClock })
+  if (!example && !asSeen) list.push({ id: 'measure', text: 'Measure', run: () => startMeasure(c) })
+  if (c.end - c.start === chart.interval && chart.interval > M) list.push({ id: 'open', text: 'Shift the clock', main: true, run: openClock })
   if (recorded) list.push({ id: 'seen', text: 'As seen at ' + clockText(c.end), hold: true, pressed: asSeen })
   if (!example && chart.interval > M) list.push({ id: 'find', text: 'Next flip', disabled: asSeen, run: findFlip })
   if (example) list.push({ id: 'live', text: 'Back to live', run: returnLive })
@@ -208,6 +313,7 @@ function renderClock(title: HTMLElement, detail: HTMLElement): void {
   const standard = reading.windows[reading.n - 1 - reading.standard]
   const replayCandle = selected?.start === EXAMPLE && interval === '15m' && reading.standard === 0 ? example : null
   compareWindows(reading, current, page?.precision ?? 2)
+  renderContext()
   $('comparison-label').textContent = asSeen ? 'As seen at ' + clockText(selected!.end) : 'Candle comparison'
   $('clock-date').textContent = dayText(current.start) + ' · UTC'
   const totals: Piece[] = [{ text: reading.up + ' up', tone: 'up' }, '  ·  ', { text: reading.down + ' down', tone: 'down' }]
@@ -338,6 +444,7 @@ function notify(message: string) {
 }
 
 function closeFeed(): void {
+  if (measuring) endMeasure()
   clearTimeout(retry)
   pending?.abort()
   $('notice').hidden = true
@@ -403,6 +510,7 @@ function showLatest(): void {
 }
 
 function chooseInterval(next: string): void {
+  if (measuring && anchor && !pinned) pinned = anchor
   interval = next
   chart.setInterval(next)
   for (const b of $('intervals').children) b.setAttribute('aria-pressed', String(b.textContent === next))
@@ -424,10 +532,24 @@ for (const name of INTERVALS) {
 chart.on('select', (c) => {
   asSeen = chart.isAsSeen
   selected = c
+  if (measuring && c && !pinned) {
+    if (!anchor) anchor = extent(c)
+    else if (c.start !== anchor.start) {
+      pinned = { start: Math.min(c.start, anchor.start), end: Math.max(extent(c).end, anchor.end) }
+    }
+    chart.setMeasurement(pinned ?? anchor)
+  }
   render()
 })
 chart.on('clock', (c) => {
   clock = c
+  if (c && measuring) {
+    measuring = false
+    beforeDrop = null
+    anchor = pinned = null
+    chart.setMeasurement(null)
+    chart.setHighlights([])
+  }
   if (!c) clearComparison()
   showLatest()
   render()
@@ -447,6 +569,9 @@ chart.on('away', (r) => {
   if (r.corrected) parts.push(`${r.corrected} earlier ${r.corrected === 1 ? 'minute was' : 'minutes were'} corrected.`)
   $('notice-text').textContent = parts.join(' ')
   $('notice').hidden = false
+})
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && measuring) endMeasure()
 })
 $('notice-close').onclick = () => ($('notice').hidden = true)
 $('latest').onclick = () => {
@@ -472,7 +597,8 @@ status.onclick = () => {
 symbolSelect.onchange = () => void load(symbolSelect.value)
 setInterval(() => {
   showFeed()
-  if (!selected && !clock && $('fragile').getAttribute('aria-pressed') === 'true') render()
+  if (measuring && pinned && pinned.end >= Date.now() - 3 * M) render()
+  else if (!selected && !clock && $('fragile').getAttribute('aria-pressed') === 'true') render()
 }, 1000)
 
 render()

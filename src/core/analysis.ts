@@ -95,7 +95,7 @@ export function readClock(bars: Columns, stepMs: number, intervalMs: number, clo
     else if (w.dir < 0) down++
     else flat++
   }
-  return { pin: slot, n, standard: Math.round((slot - floorTo(slot, intervalMs)) / stepMs), windows, up, down, flat, unknown: n - up - down - flat }
+  return { pin: slot, n, standard: Math.round((slot - clock.bucket(slot, intervalMs)) / stepMs), windows, up, down, flat, unknown: n - up - down - flat }
 }
 
 export interface Steadiness {
@@ -113,17 +113,18 @@ export interface Steadiness {
  * Constant work per window: the data is sorted and unique, so a window is complete
  * exactly when its last slot sits N-1 places after its first.
  */
-export function steadiness(bars: Columns, stepMs: number, intervalMs: number, bucket: number): Steadiness | null {
+export function steadiness(bars: Columns, stepMs: number, intervalMs: number, bucket: number, clock?: TradingClock): Steadiness | null {
   const n = Math.round(intervalMs / stepMs)
   if (n < 2) return null
   const base = indexOfSlot(bars.t, bucket)
   if (base < 0) return null
   const complete = (first: number): boolean => first >= 0 && first + n - 1 < bars.t.length && bars.t[first + n - 1] === bars.t[first] + (n - 1) * stepMs
-  if (!complete(base)) return null
+  if (!complete(base) || clock && clock.openTime(bucket, bucket + intervalMs) !== intervalMs) return null
   const own = sign(bars.c[base + n - 1] - bars.o[base])
   let read = 1
   let agree = 1
   for (let k = 1; k < n; k++) {
+    if (clock?.isClosed(bucket - k * stepMs)) break
     const first = base - k
     if (first < 0 || bars.t[first] !== bucket - k * stepMs || !complete(first)) continue
     read++

@@ -215,9 +215,10 @@ class ChartModel {
     _invalidate();
   }
 
-  void setClosures(Iterable<Closure> closures) {
+  void setClosures(Iterable<Closure> closures, {bool sessionAligned = false}) {
     final right = clock.toUtc(_view.right);
-    clock = TradingClock(closures);
+    clock = TradingClock(closures, sessionAligned);
+    _lateCache = null;
     _view = _View(clock.toAxis(right), _view.msPerPx);
     _candleCache.clear();
     _seenCache = null;
@@ -349,7 +350,7 @@ class ChartModel {
   double? _homeRight() {
     final last = series?.lastSlot;
     if (last == null) return null;
-    return clock.toAxis(floorTo(last, intervalMs) + intervalMs) + _rightGap * _view.msPerPx;
+    return clock.toAxis(clock.end(clock.bucket(last, intervalMs), intervalMs)) + _rightGap * _view.msPerPx;
   }
 
   void _setFollow(bool on) {
@@ -391,12 +392,12 @@ class ChartModel {
     final s = series!;
     final key = '${s.version}/${s.recordVersion}/$intervalMs';
     if (_lateCache?.$1 == key) return _lateCache!.$2;
-    final atClose = s.valuesAtClose(intervalMs);
+    final atClose = s.valuesAtClose(intervalMs, clock);
     final starts = <int>{};
-    for (final start in {for (final slot in atClose.keys) floorTo(slot, intervalMs)}) {
+    for (final start in {for (final slot in atClose.keys) clock.bucket(slot, intervalMs)}) {
       Bar? then, now;
       var absent = false;
-      for (var slot = start; slot < start + intervalMs; slot += s.stepMs) {
+      for (var slot = start; slot < clock.end(start, intervalMs); slot += s.stepMs) {
         final current = s.data.at(slot);
         final before = atClose.containsKey(slot) ? atClose[slot] : current;
         if (atClose.containsKey(slot) && before == null) absent = true;
@@ -415,13 +416,13 @@ class ChartModel {
     final c = candles.list[i];
     final step = series!.stepMs;
     return CandleInfo(
-      start: start, end: start + candles.intervalMs, open: c.o, high: c.h, low: c.l, close: c.c, volume: c.v, //
-      have: c.have, expected: c.have + candles.missing(i, step, clock, now), forming: start + candles.intervalMs > now,
+      start: start, end: clock.end(start, candles.intervalMs), open: c.o, high: c.h, low: c.l, close: c.c, volume: c.v, //
+      have: c.have, expected: c.have + candles.missing(i, step, clock, now), forming: clock.end(start, candles.intervalMs) > now,
       isFinal: c.isFinal, revised: _lateStarts().contains(start), steady: steadiness(bars, step, candles.intervalMs, start),
     );
   }
 
-  CandleInfo? selected() => _pin == null || series == null ? null : _info(_candles(intervalMs), _bars(), floorTo(_pin!, intervalMs), _horizon);
+  CandleInfo? selected() => _pin == null || series == null ? null : _info(_candles(intervalMs), _bars(), clock.bucket(_pin!, intervalMs), _horizon);
 
   ({int judged, int fragile}) visibleSteadiness() {
     var judged = 0, fragile = 0;
@@ -429,7 +430,7 @@ class ChartModel {
       final (:start, :end) = visibleRange();
       final candles = _candles(intervalMs);
       final bars = _bars();
-      for (var i = lowerBound(candles.t, floorTo(start, intervalMs)); i < candles.length && candles.t[i] < end; i++) {
+      for (var i = lowerBound(candles.t, clock.bucket(start, intervalMs)); i < candles.length && candles.t[i] < end; i++) {
         final s = steadiness(bars, series!.stepMs, intervalMs, candles.t[i]);
         if (s == null || s.read < 2) continue;
         judged++;
@@ -443,8 +444,8 @@ class ChartModel {
   Comparison? compare() {
     final s = series;
     if (_pin == null || s == null) return null;
-    final start = floorTo(_pin!, intervalMs);
-    final at = start + intervalMs;
+    final start = clock.bucket(_pin!, intervalMs);
+    final at = clock.end(start, intervalMs);
     final now = _info(_liveCandles(intervalMs), s.data, start, _marketNow);
     if (at > _marketNow) return Comparison(at, CompareStatus.forming, null, now, const []);
     final then = s.asOf(at);
@@ -479,7 +480,7 @@ class ChartModel {
 
   bool select(int? time) {
     final next = time == null || series == null ? null : floorTo(time, series!.stepMs);
-    if (next != null && indexOfSlot(_liveCandles(intervalMs).t, floorTo(next, intervalMs)) < 0) return false;
+    if (next != null && indexOfSlot(_liveCandles(intervalMs).t, clock.bucket(next, intervalMs)) < 0) return false;
     if (_inspecting != null && next != _pin) _leaveInspection(next != null);
     _seenAt = null;
     _pin = next;
@@ -504,6 +505,8 @@ class ChartModel {
   /// Why Shift the Clock cannot open, or null when it can.
   String? clockBlocker() {
     if (series == null || _pin == null) return 'Select a candle first.';
+    final start = clock.bucket(_pin!, intervalMs);
+    if (clock.end(start, intervalMs) < start + intervalMs) return 'Short session-end candle. Choose a shorter interval.';
     final n = intervalMs / series!.stepMs;
     if (n < 2) return 'This candle is already the smallest unit in the data. Choose a longer interval.';
     if (n > _maxWindows) return 'This interval has ${n.round()} possible starting points. Choose a shorter one.';
@@ -534,6 +537,14 @@ class ChartModel {
     i.k = next;
     _emitClock();
     _invalidate();
+  }
+
+  FlipContext? flipContext() {
+    if (series == null || _inspecting == null || _pin == null) return null;
+    final step = series!.stepMs;
+    final start = clock.bucket(_pin!, intervalMs);
+    final shift = _inspecting!.k - (_pin! - start) ~/ step;
+    return compareShifts(_bars(), _candles(intervalMs).t, clock, step, intervalMs, start, shift);
   }
 
   ClockReading reading() => readClock(_bars(), series!.stepMs, intervalMs, clock, _pin ?? 0, _horizon);
@@ -692,7 +703,7 @@ class ChartModel {
     if (y > plotHeight || _inspecting != null) return;
     if (p.touch) _setCursor(x, y);
     final bucket = _bucketAt(x);
-    final same = bucket != null && _pin != null && floorTo(_pin!, intervalMs) == bucket;
+    final same = bucket != null && _pin != null && clock.bucket(_pin!, intervalMs) == bucket;
     if (!same) select(bucket);
     if (twice && bucket != null) openClock();
   }
@@ -777,9 +788,9 @@ class ChartModel {
 
   void _stepSelection(int side) {
     final t = _liveCandles(intervalMs).t;
-    final i = _pin == null ? t.length - 1 : (lowerBound(t, floorTo(_pin!, intervalMs)) + side).clamp(0, t.length - 1);
+    final i = _pin == null ? t.length - 1 : (lowerBound(t, clock.bucket(_pin!, intervalMs)) + side).clamp(0, t.length - 1);
     select(t[i]);
-    final x = xOf(t[i] + intervalMs / 2);
+    final x = xOf(clock.center(t[i], intervalMs));
     if (x < 20) {
       _panTo(_view.right + (x - 60) * _view.msPerPx);
     } else if (x > plotWidth - 20) {
@@ -794,13 +805,13 @@ class ChartModel {
 
   int? _bucketAt(double x) {
     if (series == null) return null;
-    final start = floorTo(timeAt(x), intervalMs);
+    final start = clock.bucket(timeAt(x), intervalMs);
     return indexOfSlot(_candles(intervalMs).t, start) >= 0 ? start : null;
   }
 
   void _setCursor(double x, double y) {
     _cursor = (x: x, y: y);
-    _hovered = x <= plotWidth && series != null && _inspecting == null ? floorTo(timeAt(x), intervalMs) : null;
+    _hovered = x <= plotWidth && series != null && _inspecting == null ? clock.bucket(timeAt(x), intervalMs) : null;
     _invalidate(true);
   }
 
@@ -864,8 +875,8 @@ class ChartModel {
     final c = _cursor;
     int? bucket;
     if (c != null && c.x >= 0 && c.x <= w && c.y >= 0 && c.y <= h) {
-      bucket = floorTo(timeAt(c.x), size);
-      final x = xOf(bucket + size / 2);
+      bucket = clock.bucket(timeAt(c.x), size);
+      final x = xOf(clock.center(bucket, size));
       scene.add(LineOp(Tone.cross, 1, 3, [x, 0, x, h, 0, c.y, w, c.y]));
       _tag(scene, _between(c.y, 10, h - 10), formatPrice(_scale.price(c.y), precision), Tone.label);
       final label = '${formatDay(bucket, _offset)}  ${formatClock(bucket, _offset)}';
@@ -876,7 +887,7 @@ class ChartModel {
       scene.add(TextOp(Tone.labelText, Face.axis, 'center', [Label(tx + tw / 2, ty + 13, label)]));
     }
     if (readout && !(_inspecting != null && bucket == null)) {
-      scene.addAll(_buildReadout(_candles(size), bucket, w, bucket != null && _offline.any((o) => o.start < bucket! + size && o.end > bucket)));
+      scene.addAll(_buildReadout(_candles(size), bucket, w, bucket != null && _offline.any((o) => o.start < clock.end(bucket!, size) && o.end > bucket)));
     }
     return scene;
   }
@@ -888,7 +899,7 @@ class ChartModel {
     final (:start, :end) = visibleRange();
     num? low, high;
     void scan(Candles set) {
-      for (var i = lowerBound(set.t, floorTo(start, set.intervalMs)); i < set.length && set.t[i] < end; i++) {
+      for (var i = lowerBound(set.t, clock.bucket(start, set.intervalMs)); i < set.length && set.t[i] < end; i++) {
         low = low == null ? set.list[i].l : math.min(low!, set.list[i].l);
         high = high == null ? set.list[i].h : math.max(high!, set.list[i].h);
       }
@@ -926,21 +937,20 @@ class ChartModel {
   void _drawSelection(List<Op> scene) {
     if (_pin == null) return;
     final size = _inspecting != null ? series!.stepMs : intervalMs;
-    final start = floorTo(_pin!, size);
+    final start = clock.bucket(_pin!, size);
     final x = xOf(start);
-    scene.add(RectOp(Tone.veil, [x, 0, math.max(1, xOf(start + size) - x), plotHeight]));
+    scene.add(RectOp(Tone.veil, [x, 0, math.max(1, xOf(clock.end(start, size)) - x), plotHeight]));
   }
 
   int _drawCandles(List<Op> scene, Candles candles, double start, double end) {
     final size = candles.intervalMs;
     final gap = size / _view.msPerPx;
-    final from = lowerBound(candles.t, floorTo(start, size));
+    final from = lowerBound(candles.t, clock.bucket(start, size));
     if (gap < 1.6) return _drawDense(scene, candles, from, end, gap);
     final step = series!.stepMs;
     final bars = _bars();
     final late = _seenAt == null && _inspecting == null ? _lateStarts() : const <int>{};
-    final w = math.max(1.0, math.min(gap * 0.74, gap - 1));
-    final batches = <(Tone, CandleStyle), CandlesOp>{};
+    final batches = <(Tone, CandleStyle, double), CandlesOp>{};
     final marks = <double>[];
     for (var i = from; i < candles.length && candles.t[i] < end; i++) {
       final c = candles.list[i];
@@ -952,9 +962,11 @@ class ChartModel {
         if (s != null && s.agree < s.read) style = CandleStyle.hollow;
       }
       final tone = toneOf(c.c - c.o);
-      final x = xOf(c.t) + gap / 2;
+      final span = (clock.end(c.t, size) - c.t) / _view.msPerPx;
+      final w = math.max(1.0, math.min(span * 0.74, span - 1));
+      final x = xOf(c.t) + span / 2;
       batches
-          .putIfAbsent((tone, style), () => CandlesOp(tone, style, w, [])) //
+          .putIfAbsent((tone, style, w), () => CandlesOp(tone, style, w, [])) //
           .data
           .addAll([x, _scale.y(c.h), _scale.y(math.max(c.o, c.c)), _scale.y(math.min(c.o, c.c)), _scale.y(c.l)]);
       if (late.contains(c.t)) marks.addAll([x - 2, plotHeight - 7, 4, 4]);
@@ -967,7 +979,6 @@ class ChartModel {
   /// Several candles share a pixel column. Merge them exactly, keeping every high and low.
   int _drawDense(List<Op> scene, Candles candles, int from, double end, double gap) {
     final batches = {Tone.up: <double>[], Tone.down: <double>[], Tone.flat: <double>[]};
-    final half = candles.intervalMs / 2;
     int? column;
     Bar? merged;
     void flush() {
@@ -978,7 +989,7 @@ class ChartModel {
 
     for (var i = from; i < candles.length && candles.t[i] < end; i++) {
       final c = candles.list[i];
-      final x = xOf(c.t + half).floor();
+      final x = xOf(clock.center(c.t, candles.intervalMs)).floor();
       if (x != column) {
         flush();
         column = x;
@@ -1004,12 +1015,12 @@ class ChartModel {
     }
     final now = _liveCandles(size), seen = _candles(size);
     final boxes = <double>[];
-    for (var i = lowerBound(now.t, floorTo(start, size)); i < now.length && now.t[i] < at; i++) {
+    for (var i = lowerBound(now.t, clock.bucket(start, size)); i < now.length && now.t[i] < at; i++) {
       final a = now.list[i];
       final j = indexOfSlot(seen.t, a.t);
       final b = j < 0 ? null : seen.list[j];
       if (b != null && a.o == b.o && a.h == b.h && a.l == b.l && a.c == b.c) continue;
-      final left = xOf(a.t), right = xOf(a.t + size), top = _scale.y(a.h) - 3, bottom = _scale.y(a.l) + 3;
+      final left = xOf(a.t), right = xOf(clock.end(a.t, size)), top = _scale.y(a.h) - 3, bottom = _scale.y(a.l) + 3;
       boxes.addAll([left, top, right, top, right, top, right, bottom, right, bottom, left, bottom, left, bottom, left, top]);
     }
     if (boxes.isNotEmpty) scene.add(LineOp(Tone.revised, 1, 0, boxes));
@@ -1140,7 +1151,7 @@ class ChartModel {
         final missing = candles.missing(i, series!.stepMs, clock, _horizon);
         if (missing > 0) {
           note('${c.have} of ${c.have + missing} bars');
-        } else if (c.t + candles.intervalMs > _horizon) {
+        } else if (clock.end(c.t, candles.intervalMs) > _horizon) {
           note('forming');
         }
       }

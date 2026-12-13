@@ -264,10 +264,10 @@ export class Series {
    * For every slot repainted after its bucket had closed, the value painted at that close.
    * One pass: the first late change of a slot holds exactly the value it replaced.
    */
-  valuesAtClose(bucketMs: number): Map<number, BarValues | null> {
+  valuesAtClose(bucketMs: number, clock?: import('./time.ts').TradingClock): Map<number, BarValues | null> {
     const out = new Map<number, BarValues | null>()
     for (const { at, slot, before } of this.journal) {
-      const close = floorTo(slot, bucketMs) + bucketMs
+      const close = clock ? clock.end(clock.bucket(slot, bucketMs), bucketMs) : floorTo(slot, bucketMs) + bucketMs
       if (at > close && this.recordedFrom !== null && close >= this.recordedFrom && !out.has(slot)) out.set(slot, before)
     }
     return out

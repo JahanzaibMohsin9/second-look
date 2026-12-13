@@ -64,7 +64,7 @@ export function buildReadout(r: ReadoutInput): Scene {
     if (candles.intervalMs > r.stepMs) {
       const missing = missingIn(candles, i, r.stepMs, r.clock, r.now)
       if (missing) note(`${candles.have[i]} of ${candles.have[i] + missing} bars`)
-      else if (candles.t[i] + candles.intervalMs > r.now) note('forming')
+      else if (r.clock.end(candles.t[i], candles.intervalMs) > r.now) note('forming')
     }
     if (candles.v[i] !== null) note(`Vol ${formatPrice(candles.v[i]!, 0)}`)
     rows.push(notes)

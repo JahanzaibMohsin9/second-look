@@ -7,9 +7,9 @@ const M = 60_000
 const N = 15
 function share(closes, start) {
   const s = new Series({ stepMs: M })
-  s.reset(closes.map((b, i) => ({ t: start + i * M, o: b[0], h: Math.max(...b), l: Math.min(...b), c: b[1], v: null, final: true })))
+  s.reset(closes.map((b, i) => ({ t: b[2] ?? start + i * M, o: b[0], h: Math.max(...b), l: Math.min(...b), c: b[1], v: null, final: true })))
   let read = 0, fragile = 0, shifted = 0
-  for (let t = Math.ceil((start + N * M) / (N * M)) * N * M; t + N * M <= start + closes.length * M; t += N * M) {
+  for (let t = Math.ceil((start + N * M) / (N * M)) * N * M; t + N * M <= (s.columns.t.at(-1) ?? start) + M; t += N * M) {
     const r = steadiness(s.columns, M, N * M, t)
     if (!r || r.read < N) continue
     read++
@@ -29,6 +29,6 @@ const base = process.argv[2] ?? 'http://localhost:8787'
 for (const symbol of ['BTC/USD', 'ETH/USD', 'BNB/USD']) {
   const { bars } = await (await fetch(`${base}/api/history?symbol=${encodeURIComponent(symbol)}`)).json()
   const gaps = bars.some((b, i) => i && b[0] - bars[i - 1][0] !== M)
-  rows[symbol + (gaps ? ' (has gaps)' : '')] = share(bars.map((b) => [Math.round(b[1] * 100), Math.round(b[4] * 100)]), bars[0][0])
+  rows[symbol + (gaps ? ' (has gaps)' : '')] = share(bars.map((b) => [Math.round(b[1] * 100), Math.round(b[4] * 100), b[0]]), bars[0][0])
 }
 console.table(rows)

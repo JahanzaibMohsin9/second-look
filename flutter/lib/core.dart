@@ -233,10 +233,10 @@ class Series {
   }
 
   /// For every slot repainted after its candle had closed, the value painted at that close.
-  Map<int, Bar?> valuesAtClose(int intervalMs) {
+  Map<int, Bar?> valuesAtClose(int intervalMs, [TradingClock? clock]) {
     final out = <int, Bar?>{};
     for (final e in _journal) {
-      final close = floorTo(e.slot, intervalMs) + intervalMs;
+      final close = clock == null ? floorTo(e.slot, intervalMs) + intervalMs : clock.end(clock.bucket(e.slot, intervalMs), intervalMs);
       if (e.at > close && _recordedFrom != null && close >= _recordedFrom! && !out.containsKey(e.slot)) out[e.slot] = e.before;
     }
     return out;
@@ -343,7 +343,8 @@ class Closure {
 
 /// Axis time: real time with the closures declared by the host removed.
 class TradingClock {
-  TradingClock([Iterable<Closure> list = const []]) {
+  final bool sessionAligned;
+  TradingClock([Iterable<Closure> list = const [], this.sessionAligned = false]) {
     for (final c in list.toList()..sort((a, b) => a.start.compareTo(b.start))) {
       if (c.end <= c.start) continue;
       if (closures.isNotEmpty && c.start <= closures.last.end) {
@@ -388,6 +389,21 @@ class TradingClock {
     if (n == 0) return a.toDouble();
     return (a + (n < closures.length ? _closedBefore[n] : _total)).toDouble();
   }
+
+  int bucket(num t, int size) {
+    if (!sessionAligned) return floorTo(t, size);
+    final i = _count((i) => closures[i].start <= t) - 1;
+    final anchor = i >= 0 && t >= closures[i].end ? closures[i].end : 0;
+    return anchor + floorTo(t - anchor, size);
+  }
+
+  int end(int start, int size) {
+    if (!sessionAligned) return start + size;
+    final i = _count((i) => closures[i].start <= start);
+    return i == closures.length ? start + size : math.min(start + size, closures[i].start);
+  }
+
+  double center(int start, int size) => start + (end(start, size) - start) / 2;
 
   bool isClosed(num t) {
     final n = _count((i) => closures[i].start <= t);
@@ -478,13 +494,14 @@ class Candles {
   /// Rebuild from the candle containing [from]. A correction may shrink a high, so a
   /// candle is always recomputed from its bars and never patched.
   void rebuild(Bars bars, int stepMs, TradingClock clock, [int from = minTime]) {
-    final start = from == minTime ? minTime : floorTo(from, intervalMs);
+    final start = from == minTime ? minTime : clock.bucket(from, intervalMs);
     final keep = lowerBound(t, start);
     t.length = keep;
     list.length = keep;
     for (var i = lowerBound(bars.t, start); i < bars.length; i++) {
       final b = bars.bars[i];
-      final bucket = floorTo(b.t, intervalMs);
+      if (clock.sessionAligned && clock.isClosed(b.t)) continue;
+      final bucket = clock.bucket(b.t, intervalMs);
       if (t.isNotEmpty && t.last == bucket) {
         final last = list.last;
         last.h = math.max(last.h, b.h);
@@ -496,7 +513,7 @@ class Candles {
         if (!b.isFinal) last.isFinal = false;
       } else {
         t.add(bucket);
-        list.add(Candle(bucket, b.o, b.h, b.l, b.c, b.v, roundHalfUp(clock.openTime(bucket, bucket + intervalMs) / stepMs), b.isFinal)..lastSlot = b.t);
+        list.add(Candle(bucket, b.o, b.h, b.l, b.c, b.v, roundHalfUp(clock.openTime(bucket, clock.end(bucket, intervalMs)) / stepMs), b.isFinal)..lastSlot = b.t);
       }
     }
   }
@@ -504,8 +521,9 @@ class Candles {
   /// Base bars that should exist by [now] but do not.
   int missing(int i, int stepMs, TradingClock clock, int now) {
     final start = t[i];
-    final end = math.min(start + intervalMs, floorTo(now, stepMs));
-    if (end >= start + intervalMs) return math.max(0, list[i].full - list[i].have);
+    final close = clock.end(start, intervalMs);
+    final end = math.min(close, floorTo(now, stepMs));
+    if (end >= close) return math.max(0, list[i].full - list[i].have);
     final completed = list[i].have - (list[i].lastSlot == end ? 1 : 0);
     return math.max(0, roundHalfUp(clock.openTime(start, math.max(start, end)) / stepMs) - completed);
   }
@@ -597,7 +615,7 @@ ClockReading readClock(Bars bars, int stepMs, int intervalMs, TradingClock clock
     windows.add(ClockWindow(k, start, end, WindowStatus.ok,
         o: inside.first.o, h: inside.map((b) => b.h).reduce(math.max), l: inside.map((b) => b.l).reduce(math.min), c: inside.last.c));
   }
-  return ClockReading(windows, (slot - floorTo(slot, intervalMs)) ~/ stepMs);
+  return ClockReading(windows, (slot - clock.bucket(slot, intervalMs)) ~/ stepMs);
 }
 
 typedef Steadiness = ({int read, int agree});
@@ -674,3 +692,40 @@ String formatPrice(num units, int precision) {
 }
 
 String formatSigned(num units, int precision) => '${units > 0 ? '+' : ''}${formatPrice(units, precision)}';
+
+/// Opposite directions among earlier, complete published pairs with this exact shift.
+typedef FlipContext = ({int checked, int reversed, int excluded, int flat, double randomRate});
+
+FlipContext? compareShifts(Bars bars, List<int> starts, TradingClock clock, int step, int size, int target, int shift) {
+  final n = size ~/ step;
+  if (shift == 0 || shift.abs() >= n) return null;
+  final delta = shift * step;
+  final cutoff = math.min(target, target - delta);
+  var checked = 0, reversed = 0, flat = 0, excluded = 0;
+  for (var i = lowerBound(starts, cutoff) - 1; i >= 0 && checked + excluded < 200; i--) {
+    final start = starts[i];
+    final first = math.min(start, start - delta);
+    final end = math.max(start, start - delta) + size;
+    if (end > cutoff) continue;
+    final base = indexOfSlot(bars.t, first);
+    final last = base + n + shift.abs() - 1;
+    if (base < 0 || last >= bars.length || bars.t[last] != end - step || clock.openTime(first, end) != end - first) {
+      excluded++;
+      continue;
+    }
+    if (bars.bars.getRange(base, last + 1).any((bar) => !bar.isFinal)) {
+      excluded++;
+      continue;
+    }
+    final a = bars.bars[base + n - 1].c - bars.bars[base].o;
+    final b = bars.bars[last].c - bars.bars[base + shift.abs()].o;
+    checked++;
+    if (a == 0 || b == 0) {
+      flat++;
+    } else if ((a > 0) != (b > 0)) {
+      reversed++;
+    }
+  }
+  return (checked: checked, reversed: reversed, excluded: excluded, flat: flat,
+    randomRate: math.acos(1 - shift.abs() / n) / math.pi);
+}

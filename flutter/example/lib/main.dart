@@ -130,7 +130,7 @@ class _ChartPageState extends State<ChartPage> {
         _link = Link.paused;
       });
       await WidgetsBinding.instance.endOfFrame;
-      if (mine == _request && mounted) _chart.openClock();
+      if (mine == _request && mounted && _chart.openClock() == null) _chart.shiftClock(1);
     } catch (_) {
       if (mine == _request && mounted) setState(() => _link = Link.failed);
     }
@@ -159,7 +159,11 @@ class _ChartPageState extends State<ChartPage> {
     final opening = original.o! - shifted.o!;
     final closing = shifted.c! - original.c!;
     String signed(int value) => "${value > 0 ? '+' : value < 0 ? '−' : ''}${_price(value.abs())}";
-    return 'Change in move ${signed(opening + closing)}. Open contributed ${signed(opening)}, close ${signed(closing)}.';
+    final context = _chart.flipContext();
+    final base = 'Open effect ${signed(opening)}, close effect ${signed(closing)}.';
+    if (context == null || context.checked == 0) return base;
+    return '$base Same shift flipped ${context.reversed}/${context.checked} earlier pairs. '
+        'Gaussian random walk ${(100 * context.randomRate).toStringAsFixed(1)}%. Descriptive only.';
   }
 
   String _moved(int open, int close) => open == close ? 'unchanged' : '${close > open ? 'up' : 'down'} ${_price((close - open).abs())}';
@@ -312,7 +316,7 @@ class _ChartPageState extends State<ChartPage> {
         },
       ];
       actions = [
-        if (c.end - c.start > _minute) _button('Shift the clock', _chart.openClock, main: true),
+        if (c.end - c.start == _chart.interval.inMilliseconds && c.end - c.start > _minute) _button('Shift the clock', _chart.openClock, main: true),
         _button('As seen at ${_clock(c.end)}', recorded ? () => _chart.setAsSeen(!_chart.isAsSeen) : null, on: _chart.isAsSeen),
         if (_replayNow != null) _button('Back to live', () => _load(_symbol)) else _button('Deselect', () => _chart.select(null)),
       ];

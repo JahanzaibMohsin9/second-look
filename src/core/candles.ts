@@ -33,11 +33,12 @@ export const emptyCandles = (intervalMs: number): Candles => ({
  */
 export function aggregate(out: Candles, bars: Columns, stepMs: number, clock: TradingClock, from = -Infinity): Candles {
   const size = out.intervalMs
-  const start = from === -Infinity ? -Infinity : floorTo(from, size)
+  const start = from === -Infinity ? -Infinity : clock.bucket(from, size)
   const keep = start === -Infinity ? 0 : lowerBound(out.t, start)
   for (const key of ['t', 'o', 'h', 'l', 'c', 'v', 'have', 'lastSlot', 'full', 'final'] as const) out[key].length = keep
   for (let i = start === -Infinity ? 0 : lowerBound(bars.t, start); i < bars.t.length; i++) {
-    const bucket = floorTo(bars.t[i], size)
+    if (clock.sessionAligned && clock.isClosed(bars.t[i])) continue
+    const bucket = clock.bucket(bars.t[i], size)
     const n = out.t.length - 1
     if (n >= 0 && out.t[n] === bucket) {
       if (bars.h[i] > out.h[n]) out.h[n] = bars.h[i]
@@ -58,7 +59,7 @@ export function aggregate(out: Candles, bars: Columns, stepMs: number, clock: Tr
     out.v.push(bars.v[i])
     out.have.push(1)
     out.lastSlot.push(bars.t[i])
-    out.full.push(Math.round(clock.openTime(bucket, bucket + size) / stepMs))
+    out.full.push(Math.round(clock.openTime(bucket, clock.end(bucket, size)) / stepMs))
     out.final.push(bars.final[i])
   }
   return out
@@ -67,8 +68,9 @@ export function aggregate(out: Candles, bars: Columns, stepMs: number, clock: Tr
 /** Base bars that should exist by `now` but do not. */
 export function missingIn(candles: Candles, i: number, stepMs: number, clock: TradingClock, now: number): number {
   const start = candles.t[i]
-  const end = Math.min(start + candles.intervalMs, floorTo(now, stepMs))
-  if (end >= start + candles.intervalMs) return Math.max(0, candles.full[i] - candles.have[i])
+  const close = clock.end(start, candles.intervalMs)
+  const end = Math.min(close, floorTo(now, stepMs))
+  if (end >= close) return Math.max(0, candles.full[i] - candles.have[i])
   // Only a completed slot can satisfy the count of elapsed minutes.
   const completed = candles.have[i] - Number(candles.lastSlot[i] === end)
   return Math.max(0, Math.round(clock.openTime(start, Math.max(start, end)) / stepMs) - completed)

@@ -13,16 +13,20 @@ On 12 December 2026, the 21:45 candle of BTC/USD on Binance fell by 73.51. Start
 
 | | |
 |---|---|
-| Size | 19.5 KiB gzipped ES module, zero chart dependencies |
+| Size | 21.0 KiB gzipped ES module, zero chart dependencies |
 | Core | TypeScript, compiled with browser types switched off |
 | Flutter | Dart core and CustomPainter with an example for Android, web and Windows |
-| Tests | 50 in Node, 73 in Flutter, 7 in your own browser |
+| Tests | 58 in Node, 75 in Flutter, 11 in your own browser |
 
 ## What to try
 
 **Shift the Clock.** Double-click a candle to open it into its minutes, then slide the starting minute. The strip under the chart shows the result of every possible start. A start that needs a missing minute is shown as unreadable, never guessed. *Fragile candles* applies the same test to everything on screen and hollows out the candles whose direction depends on the clock.
 
 **Find a flip.** Search visible candles for a reversal, then compare the two candles on one scale. The example moves from −73.51 to +12.46 because the open drops by 75.52 and the close rises by 10.45. The lower starting price accounts for 88% of the difference. When the two effects oppose each other the chart shows both amounts and omits that percentage.
+
+**How often does it flip?** The scanner looks for reversals on purpose. The panel puts one in context by repeating the chosen shift on up to 200 earlier starts. Select **?** for exclusions, flat moves and the assumptions behind the random walk. [How the calculation works](docs/DECISIONS.md#what-counts-as-evidence).
+
+**Measure.** Pick two candles in either order. Switch from 15m to 1h and the return and maximum drawdown still describe the same minutes. When the order of a minute’s high and low matters, the chart gives a range. **Inspect drop** locates the peak and trough behind the upper bound. **Back to range** restores the previous interval and view.
 
 **As seen.** A late minute or a published bar can correct a live candle after the close. Hold the button to see the candle exactly as it was painted at its close, next to what is known now. Candles that closed before the page was open say that there is no record. The same record tells you what changed while you were away or offline.
 
@@ -65,12 +69,15 @@ You supply one-minute bars. Longer candles are built from them. Times are UTC mi
 | `setHistory(bars)` | Replace everything, in any order |
 | `push(event)` | One live price, or one live bar |
 | `patchHistory(bars)` | Merge bars as one step. Returns how many changed |
-| `setClosures(ranges)` | Fold away hours without trading |
+| `setClosures(ranges, alignment?)` | Fold scheduled closures. Use `'session'` to group from each reopening, including the first. Default is `'utc'` |
 | `reportOffline(start, end)` | Label a gap as a connection loss |
 | `bars(from?, to?)` | Read back a copy |
 | `diagnostics()` | Input that was refused, with reasons |
 | `openClock()`, `shiftClock(k)`, `setSteadiness(on)` | Shift the Clock from code |
 | `nextFlip(before?)` | Find the previous reversal in view, wrapping once. Returns `{start, k}` or `null` |
+| `flipContext()` | Earlier pair counts and random-walk rate for the current shift. Returns null at the standard start or outside the inspector |
+| `measurePath(start, end)` | Return and minimum/maximum drawdown as fractions, coverage and peak/trough minutes for [start, end). Align both boundaries to base bars |
+| `setMeasurement({ start, end })` | Mark a fixed span. Pass null to clear it |
 | `setAsSeen(on)`, `isAsSeen`, `compare()` | Show or inspect recorded state |
 | `setHighlights(times)`, `setCrosshair(time)` | Mark time slots and link cursors between charts. Clear with `[]` and `null` |
 | `describe()`, `resources()` | What is on screen, and what is held |
@@ -121,7 +128,7 @@ chart.dispose();
 
 `flutter/lib` is the chart and `flutter/example` is the live app. To prove that the port behaves the same, the TypeScript chart records a session: drags, pinches, scrolling, live prices, a lost minute, a disconnect, corrections and Shift the Clock. The Dart chart replays it and has to produce the same 128 pictures, number for number (`fixtures/session.json`). Both also run the same 60 damaged feeds.
 
-The web demo adds a reversal finder, side-by-side comparison, linked chart cursors, Chaos Lab, the harness and spoken candle descriptions. Both apps support shifting the clock, inspecting price contributions and replaying corrections.
+The web demo adds pinned range measurements, a reversal finder, side-by-side comparison, linked chart cursors, Chaos Lab, the harness and spoken candle descriptions. Both apps support session alignment, shifting the clock, comparing earlier pairs, inspecting price contributions and replaying corrections.
 
 Reasons and rejected ideas are in [docs/DECISIONS.md](docs/DECISIONS.md). How TradingView's library, Highcharts, ECharts, amCharts, uPlot and D3 treat the same damaged feed is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
@@ -138,10 +145,10 @@ npm start                # http://localhost:8787
 ```
 
 ```sh
-npm test                 # 50 tests
+npm test                 # 58 tests
 npm run check            # types, including the core without browser types
 node scripts/soak.mjs    # follow live data through forced disconnects
-cd flutter && flutter test                  # 69 tests
+cd flutter && flutter test                  # 71 tests
 cd example && flutter test && flutter run   # 4 tests, then the live app
 ```
 
@@ -149,21 +156,21 @@ cd example && flutter test && flutter run   # 4 tests, then the live app
 
 ## Measured
 
-Two local Windows runs in the in-app browser. Times vary by device. The [harness](https://jahan-charts.duckdns.org/harness) measures JavaScript drawing callbacks, excluding compositing and display latency.
+Local Windows runs in the in-app browser. Times vary by device. The [harness](https://jahan-charts.duckdns.org/harness) measures JavaScript drawing callbacks, excluding compositing and display latency.
 
 | Check | Result |
 |---|---|
 | Load 100,000 one-minute bars | 21–47 ms |
-| Pan and zoom across them, 95th percentile of work per frame | 1.20–1.50 ms |
+| Pan and zoom across them, 95th percentile of work per frame | 1.00–1.50 ms |
 | 17 live prices per frame for 120 frames, 95th percentile | 0.80–1.00 ms |
 | Create, use and destroy 200 charts | 0 listeners, frames, timers or observers left |
 | 100 resizes | No blank frame or moved right edge observed |
-| BTC/USD, 284 quotes, 3 forced disconnects, 22 seconds offline | All 4 completed minutes matched published history after repair |
+| BTC/USD, 207 quotes, 2 forced disconnects, 14 seconds offline | All 3 completed minutes matched published history after repair |
 
 ## Limits
 
-- **This is not a trading signal.** Purely random prices behave almost the same way: 71% of 15-minute candles change direction for some starting minute, against 74% for BTC/USD over the same test (`node scripts/sensitivity.mjs`). It tells you how far to trust a candle's colour, not where the price goes.
+- **A flip cannot predict the next move.** On 13 December, `node scripts/sensitivity.mjs` found a different direction with a one-minute shift for 14.5% of 331 BTC/USD candles and 11.3% of 13,332 random-walk candles. Checking every start raised those shares to 75.5% and 70.6%. This experiment counts changes to or from flat. The app counts only opposite signs. Live samples change over time.
 - **As seen starts when the page opens** and keeps a bounded record in memory. It is lost on reload.
 - **Data in a browser can be copied.** The API key stays on the server, prices are not stored in globals or in the page, and only visible candles are drawn. Anyone can still read the network traffic of their own browser. Controlling that takes accounts and limits on the server.
 - The live feed sends about one price per second, rounded to the minute, without its own sequence number. The relay numbers messages in order of arrival.
-- US stocks show regular hours only. Longer candles start on round UTC times, while TradingView counts from the session open, so one-hour stock candles differ from theirs.
+- The stock demo covers regular sessions using a local calendar for 2026–27. It aligns hourly bars to 09:30 New York time and ends the last one at the bell. The host must supply a closure ending at the first open and keep the calendar current. Unscheduled halts remain visible as gaps. See [Nasdaq’s schedule](https://www.nasdaq.com/market-activity/stock-market-holiday-schedule).

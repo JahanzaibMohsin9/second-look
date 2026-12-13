@@ -270,6 +270,82 @@ const CHECKS: [string, () => Promise<Result>][] = [
     chart.destroy()
     return { ok: !blank && !shifted, text: blank ? 'A resize left a blank frame' : shifted ? 'The right edge moved' : 'Never blank, and the latest candle stays at the right edge', measured: `${ms(spent)} each` }
   }],
+  ['Preserve a measured move through zoom and four intervals', async () => {
+    const chart = createChart($('bench'), { theme, now: () => END })
+    try {
+      const start = END - 33 * M, end = END - 5 * M
+      chart.setSeries({ id: 'range' }).setHistory(makeBars(500))
+      chart.setMeasurement({ start, end })
+      const expected = chart.measurePath(start, end)!
+      let ok = expected.have === 28 && expected.minimum !== null && expected.maximum! >= expected.minimum
+      for (const interval of ['1m', '5m', '15m', '1h']) {
+        chart.setInterval(interval)
+        chart.showRange(start - M, end + M)
+        await nextFrame()
+        ok = ok && JSON.stringify(expected) === JSON.stringify(chart.measurePath(start, end))
+      }
+      return { ok, text: ok ? 'UTC endpoints, return and drawdown bounds stayed fixed' : 'Measurement drift', measured: '28 min' }
+    } finally { chart.destroy() }
+  }],
+  ['Align an hourly chart to a 09:30 open and a short closing candle', async () => {
+    const chart = createChart($('bench'), { interval: '1h', theme, now: () => END })
+    try {
+      const start = END - 24 * 60 * M + 570 * M
+      const end = start + 390 * M
+      const series = chart.setSeries({ id: 'session' })
+      series.setClosures([{ start: start - 18 * 60 * M, end: start }, { start: end, end: END + M }], 'session')
+      series.setHistory(makeBars(390).map((b, i) => ({ ...b, time: start + i * M })))
+      await nextFrame()
+      const seen: number[] = []
+      chart.on('select', c => { if (c) seen.push(c.start, c.end) })
+      chart.select(start + M)
+      chart.select(end - M)
+      const ok = seen.join() === [start, start + 60 * M, end - 30 * M, end].join()
+      return { ok, text: ok ? '09:30–10:30 and 15:30–16:00' : 'Session mismatch', measured: '390 min' }
+    } finally { chart.destroy() }
+  }],
+  ['Keep the newest publication after a repeated price', async () => {
+    const chart = createChart($('bench'), { theme, now: () => END })
+    try {
+      const series = chart.setSeries({ id: 'revision' })
+      const bar = { time: END - M, open: 10, high: 12, low: 8, close: 11 }
+      series.setHistory([{ ...bar, revision: 1 }])
+      series.patchHistory([{ ...bar, revision: 3 }])
+      series.patchHistory([{ ...bar, close: 8, revision: 2 }])
+      const ok = series.bars()[0]?.close === 11
+      return { ok, text: ok ? 'Stale revision ignored' : 'Stale price accepted', measured: '1 → 3 → 2' }
+    } finally { chart.destroy() }
+  }],
+  ['Load the plain script in an iframe and destroy it', async () => {
+    const frame = document.createElement('iframe')
+    frame.title = 'Classic script integration check'
+    frame.width = '360'
+    frame.height = '230'
+    let timeout: number | undefined
+    try {
+      await new Promise<void>((resolve, reject) => {
+        timeout = window.setTimeout(() => reject(new Error('Iframe load timed out')), 7000)
+        frame.onload = () => resolve()
+        frame.srcdoc = '<!doctype html><div id="host" style="height:200px"></div><script src="/lib/second-look.global.js"></script>'
+        $('bench').append(frame)
+      })
+      const host = frame.contentDocument!.getElementById('host')!
+      const api = (frame.contentWindow as Window & { SecondLook: { createChart: typeof createChart } }).SecondLook
+      const chart = api.createChart(host, { theme, now: () => END })
+      let drawn = false
+      try {
+        chart.setSeries({ id: 'frame' }).setHistory(makeBars(100))
+        chart.resize(320, 200)
+        drawn = chart.describe().bars === 100 && host.querySelectorAll('canvas').length === 2
+      } finally { chart.destroy() }
+      const ok = drawn && !host.childElementCount && Object.values(chart.resources()).every(n => !n)
+      return { ok, text: ok ? 'Standalone build mounted and released inside the frame' : 'Iframe mount or cleanup failed', measured: '320 × 200' }
+    } finally {
+      clearTimeout(timeout)
+      frame.onload = null
+      frame.remove()
+    }
+  }],
   ['Pass seconds instead of milliseconds', async () => {
     const chart = createChart($('bench'), { theme })
     let message = ''

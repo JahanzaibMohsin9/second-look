@@ -13,7 +13,10 @@ export class TradingClock {
   private readonly closedBefore: number[] = []
   private readonly total: number
 
-  constructor(closures: readonly Closure[] = []) {
+  readonly sessionAligned: boolean
+
+  constructor(closures: readonly Closure[] = [], sessionAligned = false) {
+    this.sessionAligned = sessionAligned
     const merged: Closure[] = []
     for (const c of [...closures].sort((a, b) => a.start - b.start)) {
       if (!(c.end > c.start)) continue
@@ -67,6 +70,25 @@ export class TradingClock {
   isClosed(t: number): boolean {
     const n = this.countStarted(t)
     return n > 0 && t < this.closures[n - 1].end
+  }
+
+  /** Intraday sessions restart at the most recent declared reopening. */
+  bucket(t: number, size: number): number {
+    if (!this.sessionAligned) return floorTo(t, size)
+    const previous = this.closures[this.countStarted(t) - 1]
+    const anchor = previous && t >= previous.end ? previous.end : 0
+    return anchor + floorTo(t - anchor, size)
+  }
+
+  /** The final candle may be shorter than its nominal interval. */
+  end(start: number, size: number): number {
+    if (!this.sessionAligned) return start + size
+    const next = this.closures[this.countStarted(start)]
+    return Math.min(start + size, next?.start ?? Infinity)
+  }
+
+  center(start: number, size: number): number {
+    return start + (this.end(start, size) - start) / 2
   }
 
   /** Open time inside [start, end). */

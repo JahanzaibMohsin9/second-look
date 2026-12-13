@@ -25,7 +25,7 @@ import 'model.dart';
 import 'painter.dart';
 import 'scene.dart';
 
-export 'core.dart' show Closure, ClockReading, ClockWindow, WindowStatus, OffsetAt;
+export 'core.dart' show Closure, FlipContext, ClockReading, ClockWindow, WindowStatus, OffsetAt;
 export 'model.dart' show CandleInfo, CompareStatus, Comparison, AwayReport, BarChange;
 export 'painter.dart' show SecondLookTheme;
 export 'scene.dart' show Tone;
@@ -113,7 +113,7 @@ class SecondLookController extends ChangeNotifier {
     return changed;
   }
 
-  void setClosures(Iterable<Closure> closures) => _model.setClosures(closures);
+  void setClosures(Iterable<Closure> closures, {bool sessionAligned = false}) => _model.setClosures(closures, sessionAligned: sessionAligned);
 
   /// Report a known connection loss, after any repair has been merged.
   void reportOffline(int start, int end) {
@@ -161,6 +161,7 @@ class SecondLookController extends ChangeNotifier {
     return blocked;
   }
 
+  FlipContext? flipContext() => _model.flipContext();
   void shiftClock(int k) => _model.shiftTo(k);
   void closeClock() => _model.closeClock();
 

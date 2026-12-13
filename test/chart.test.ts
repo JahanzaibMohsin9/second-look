@@ -383,3 +383,51 @@ test('one corrected minute can reverse, change a high or leave wider candles unc
   assert.equal(partial[1].effect, 'Gap filled')
   assert.equal(partial[2].effect, '13 → 14 of 15 min')
 })
+
+test('selection, close-time replay and readout agree for a shortened last candle', () => {
+  const { model, paint } = setup(430, 60 * M)
+  const open = T0 - 390 * M
+  model.setClosures([{ start: open - 60 * M, end: open }, { start: T0, end: T0 + 18 * 60 * M }], true)
+  paint()
+  assert.equal(model.select(T0 - M), true)
+  assert.equal(model.selected()?.start, T0 - 30 * M)
+  assert.equal(model.selected()?.expected, 30)
+  assert.equal(model.selected()?.forming, false)
+  assert.equal(model.compare()?.at, T0)
+  assert.match(model.clockBlocker()!, /short/i)
+  model.setInterval(15 * M)
+  assert.equal(model.selected()?.start, T0 - 15 * M)
+  assert.equal(model.clockBlocker(), null)
+})
+
+test('measurement remains fixed across interval changes and session replay', () => {
+  const { model, paint } = setup()
+  const range = { start: T0 - 33 * M, end: T0 - 5 * M }
+  const before = model.measurePath(range.start, range.end)
+  model.setMeasurement(range)
+  for (const size of [M, 5 * M, 15 * M, 60 * M]) {
+    model.setInterval(size)
+    paint()
+    assert.deepEqual(model.measurePath(range.start, range.end), before)
+  }
+  model.setMeasurement(null)
+})
+
+test('the drop guide follows revisions, ignores caller mutations and clears with the range', () => {
+  const { model, series, paint } = setup(60, M)
+  const start = T0 - 10 * M
+  model.showRange(start - 5 * M, T0 + 2 * M)
+  model.setMeasurement({ start, end: T0 })
+  const label = () => paint().flatMap(op => op.op === 'text' ? op.items.map(i => i.s) : [])
+    .find(s => /^(Drop|Up to) /.test(s))
+  const before = label()
+  assert.ok(before)
+  const copy = model.measurePath(start, T0)!
+  copy.maximum = null
+  assert.equal(label(), before)
+  series.merge([{ t: start + 5 * M, o: 10000, h: 12000, l: 6000, c: 11000, v: null, final: true }])
+  model.dataChanged()
+  assert.equal(label(), 'Up to 50.00%')
+  model.setMeasurement(null)
+  assert.equal(label(), undefined)
+})

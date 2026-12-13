@@ -63,7 +63,7 @@ export class Feed {
 
   /** `first` is the page that was already fetched to learn the precision. */
   start(first: HistoryPage): void {
-    this.series.setClosures(first.closures)
+    this.series.setClosures(first.closures, first.hours === 'us-equity' ? 'session' : 'utc')
     this.series.setHistory(toBars(first.bars))
     this.cursor = first.cursor
     this.more = first.more
@@ -75,8 +75,9 @@ export class Feed {
     this.loadingOlder = true
     try {
       const page = await fetchHistory(this.symbol, { before, signal: this.abort.signal })
+      if (this.stopped) return
       this.more = page.more && page.bars.length > 0
-      if (page.closures.length) this.series.setClosures(page.closures)
+      if (page.closures.length) this.series.setClosures(page.closures, page.hours === 'us-equity' ? 'session' : 'utc')
       this.series.patchHistory(toBars(page.bars))
     } catch {
       // The reader can pan again. Nothing on screen is wrong in the meantime.
@@ -108,7 +109,12 @@ export class Feed {
     this.stopped = true
     this.abort.abort()
     this.clearRetry()
-    this.socket?.close()
+    const socket = this.socket
+    this.socket = null
+    if (socket) {
+      socket.onopen = socket.onmessage = socket.onclose = null
+      socket.close()
+    }
   }
 
   private connect(): void {
@@ -117,7 +123,9 @@ export class Feed {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     const socket = (this.socket = new WebSocket(url))
     this.update({ link: this.state.link === 'loading' ? 'loading' : 'waiting' })
-    socket.onopen = () => socket.send(JSON.stringify({ symbol: this.symbol, ...this.cursor }))
+    socket.onopen = () => {
+      if (this.socket === socket && !this.stopped) socket.send(JSON.stringify({ symbol: this.symbol, ...this.cursor }))
+    }
     socket.onmessage = (e) => {
       if (this.socket === socket && !this.stopped) this.receive(JSON.parse(e.data))
     }
@@ -158,14 +166,17 @@ export class Feed {
   }
 
   private async refetch(): Promise<void> {
+    const socket = this.socket
     try {
       const page = await fetchHistory(this.symbol, { signal: this.abort.signal })
+      if (this.stopped || this.socket !== socket) return
       this.cursor = page.cursor
+      // Keep the wider session calendar from any older pages already loaded.
       this.series.patchHistory(toBars(page.bars))
       this.recovered()
       this.socket?.send(JSON.stringify({ symbol: this.symbol, ...this.cursor }))
     } catch {
-      if (!this.stopped) this.socket?.close()
+      if (!this.stopped && this.socket === socket) socket?.close()
     }
   }
 

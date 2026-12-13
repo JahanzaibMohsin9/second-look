@@ -10,6 +10,34 @@ final fixtures = jsonDecode(File('../fixtures/core.json').readAsStringSync()) as
 Bar bar(List<dynamic> r) => Bar(r[0], r[1], r[2], r[3], r[4], revision: r[5]);
 
 void main() {
+  test('reversal reference excludes the current windows and provisional pairs', () {
+    const m = 60000;
+    final clock = TradingClock();
+    final s = Series(m)..reset([for (int i = 0; i < 20; i++) Bar(i * m, 10, 11, 9, i == 8 ? 9 : 11)]);
+    final candles = Candles(5 * m)..rebuild(s.data, m, clock);
+    final result = compareShifts(s.data, candles.t, clock, m, 5 * m, 15 * m, 1)!;
+    expect(result.checked, 1);
+    expect(result.reversed, 1);
+    expect(result.excluded, 1);
+    expect(result.randomRate, closeTo(0.20483, 0.0001));
+  });
+
+  test('session hourly bars restart at the open and truncate at the bell', () {
+    const m = 60000;
+    const open = 30 * m;
+    const close = open + 390 * m;
+    final clock = TradingClock([Closure(0, open), Closure(close, close + 10 * m)], true);
+    final s = Series(m)..reset([for (int i = 0; i < 391; i++) Bar(open + i * m, 10, 11, 9, 10)]);
+    final candles = Candles(60 * m)..rebuild(s.data, m, clock);
+    expect(candles.t.first, open);
+    expect(candles.length, 7);
+    expect(candles.list.last.full, 30);
+    expect(candles.list.last.have, 30);
+    expect(clock.end(candles.t.last, 60 * m), close);
+    expect(clock.center(candles.t.last, 60 * m), close - 15 * m);
+    expect(readClock(s.data, m, 60 * m, clock, open + 10 * m, close).standard, 10);
+  });
+
   test('unchanged publications advance revisions and initial history respects its limit', () {
     final s = Series(60000, maxBars: 1)..reset([const Bar(0, 9, 9, 9, 9), const Bar(60000, 10, 11, 9, 10, revision: 1)]);
     expect(s.size, 1);

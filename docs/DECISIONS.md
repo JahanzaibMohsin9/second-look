@@ -20,6 +20,16 @@ I checked the main idea on real data before building it. In 24 hours of BTC/USD,
 
 Then I checked whether that means anything about the market. It mostly does not: random prices give almost the same share. The app and the README say so.
 
+## What counts as evidence
+
+**One fixed shift.** Find a flip searches many starts and returns a reversal by design. Repeating that search to estimate how unusual the result is would bias the answer. The inspector holds the offset fixed and checks up to 200 earlier loaded starts. Both windows must end before the earlier of the two selected starts. It reports the sample size and excludes provisional, incomplete or closed periods. An entirely absent start cannot enter the sample. Flat pairs stay in the denominator. Pairs can overlap, so the app gives no significance score.
+
+For independent, zero-mean normal steps of equal variance, two sums of n steps displaced by k steps have correlation 1 − |k|/n. [Sheppard’s formula](https://www.cs.dartmouth.edu/~deepc/LecNotes/Appx/11b.%20SDP%20-%20Goemans-Williamson.pdf#page=7) gives the probability of opposite signs as acos(correlation)/π. For 14 shared minutes out of 15 that is 11.7%. A different question, whether *any* shift changes direction, is measured by `scripts/sensitivity.mjs`.
+
+**A range that survives zoom.** A price ruler misses losses someone experienced on the way to the close. Store two UTC boundaries, inclusive then exclusive, and evaluate the minute bars between them. Within one minute, the path open → low → high → close minimizes the largest fall. Open → high → low → close maximizes it. The next minute inherits exactly the same running peak in either case. One scan therefore gives tight bounds, checked against 3,200 explicit paths in [the tests](../test/evidence.test.ts). Missing trading time suppresses both bounds. A return is still possible when both endpoints are present. Revisions update the measurement even though the endpoints stay fixed.
+
+**Stock hours.** A fixed UTC grid split the first hour of the session. Starting from the first available price would move every bar when a missing first minute arrived. Both implementations now use the declared reopening. A short last bar ends at the close and cannot be passed off as a full hour. UTC grouping remains available to existing integrations.
+
 ## Data rules
 
 **Merge rules instead of a list of seen messages.** The usual way to handle duplicates is to remember message ids. That list grows, or it is trimmed and then misses some. Here a price is merged so that order and repetition cannot matter: the open belongs to the smallest `(time, epoch, seq)`, the close to the largest, and high and low are a maximum and a minimum. Nothing has to be remembered beyond two keys per unfinished minute. A test runs 1,000 damaged feeds against a separate calculation.

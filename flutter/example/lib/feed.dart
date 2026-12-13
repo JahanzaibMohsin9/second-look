@@ -16,12 +16,14 @@ typedef Cursor = ({int epoch, int seq});
 
 class HistoryPage {
   HistoryPage(Map<String, dynamic> j)
-      : venue = j['venue'] as String,
+      : sessionAligned = j['hours'] == 'us-equity',
+        venue = j['venue'] as String,
         precision = j['precision'] as int,
         cursor = (epoch: j['cursor']['epoch'] as int, seq: j['cursor']['seq'] as int),
         bars = toBars(j['bars'] as List),
         more = j['more'] as bool,
         closures = [for (final c in j['closures'] as List) Closure(c['start'] as int, c['end'] as int)];
+  final bool sessionAligned;
   final String venue;
   final int precision;
   final Cursor cursor;
@@ -58,7 +60,7 @@ class Feed {
   Feed(this.relay, this.symbol, this.chart, this._series, HistoryPage first, this.onState)
       : _cursor = first.cursor,
         _more = first.more {
-    chart.setClosures(first.closures);
+    chart.setClosures(first.closures, sessionAligned: first.sessionAligned);
     chart.setHistory(first.bars);
     _connect();
   }
@@ -89,7 +91,7 @@ class Feed {
       final page = await relay.history(symbol, before: before);
       if (!_active) return;
       _more = page.more && page.bars.isNotEmpty;
-      if (page.closures.isNotEmpty) chart.setClosures(page.closures);
+      if (page.closures.isNotEmpty) chart.setClosures(page.closures, sessionAligned: page.sessionAligned);
       chart.patchHistory(page.bars);
     } catch (_) {
       // The reader can pan again. Nothing on screen is wrong in the meantime.

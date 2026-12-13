@@ -9,6 +9,7 @@ export const SYMBOLS = {
 }
 
 const HOLIDAYS = new Set([
+  '2026-01-01', '2026-01-19', '2026-02-16', '2026-04-03', '2026-05-25', '2026-06-19', '2026-07-03',
   '2026-09-07', '2026-11-26', '2026-12-25',
   '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31', '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
 ])
@@ -28,7 +29,7 @@ function fromNewYork(day, hour, minute) {
   throw new Error(`cannot place ${day} ${hour}:${minute} in New York`)
 }
 
-/** Scheduled closures overlapping [start, end). Empty for markets that never close. */
+/** Scheduled closures including the opening anchor of the first day. Empty for markets that never close. */
 export function closuresFor(symbol, start, end) {
   if (SYMBOLS[symbol].hours !== 'us-equity') return []
   const sessions = []
@@ -42,7 +43,7 @@ export function closuresFor(symbol, start, end) {
   const closures = []
   for (let i = 1; i < sessions.length; i++) {
     const closure = { start: sessions[i - 1][1], end: sessions[i][0] }
-    if (closure.end > start && closure.start < end) closures.push(closure)
+    if (closure.end >= Math.floor(start / DAY) * DAY && closure.start < end) closures.push(closure)
   }
   return closures
 }

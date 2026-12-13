@@ -1,3 +1,4 @@
+import type { FlipContext, PathBounds } from '../core/evidence.ts'
 import type { ClockReading, ClockWindow } from '../core/analysis.ts'
 import { ChartModel } from '../core/model.ts'
 import type { AwayReport, CandleInfo, Comparison, ModelEvents } from '../core/model.ts'
@@ -93,7 +94,7 @@ export interface SeriesHandle {
   /** Read back a copy of the bars held, oldest first. */
   bars(from?: number, to?: number): Bar[]
   /** Declare hours without trading. They are folded away. Undeclared holes stay visible. */
-  setClosures(closures: readonly Closure[]): void
+  setClosures(closures: readonly Closure[], alignment?: 'utc' | 'session'): void
   /** Report a known connection loss, after any repair has been merged. */
   reportOffline(start: number, end: number): void
   /** Recently refused input, with reasons. */
@@ -122,6 +123,11 @@ export interface Chart {
   /** Hollow out candles whose direction depends on the starting bar. */
   setSteadiness(on: boolean): void
   visibleSteadiness(): { judged: number; fragile: number }
+  /** Fixed-shift comparison with earlier published pairs while Shift the Clock is open. */
+  flipContext(): FlipContext | null
+  /** Inspect a half-open range in base-bar time, independent of the displayed timeframe. */
+  measurePath(start: number, end: number): PathBounds | null
+  setMeasurement(range: { start: number; end: number } | null): void
   /** Previous completed visible candle that reverses with an earlier start, wrapping at the left edge. */
   nextFlip(before?: number): { start: number; k: number } | null
   setHighlights(times: readonly number[]): void
@@ -336,6 +342,12 @@ class WebChart implements Chart {
   visibleSteadiness(): { judged: number; fragile: number } {
     return this.model.visibleSteadiness()
   }
+
+  flipContext(): FlipContext | null { return this.model.flipContext() }
+
+  measurePath(start: number, end: number): PathBounds | null { return this.model.measurePath(start, end) }
+
+  setMeasurement(range: { start: number; end: number } | null): void { this.model.setMeasurement(range) }
 
   nextFlip(before = Infinity): { start: number; k: number } | null {
     return this.model.nextFlip(before)
@@ -633,8 +645,8 @@ class Handle implements SeriesHandle {
     return out
   }
 
-  setClosures(closures: readonly Closure[]): void {
-    this.model?.setClosures(closures)
+  setClosures(closures: readonly Closure[], alignment: 'utc' | 'session' = 'utc'): void {
+    this.model?.setClosures(closures, alignment === 'session')
   }
 
   reportOffline(start: number, end: number): void {

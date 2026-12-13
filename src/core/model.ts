@@ -1,5 +1,7 @@
 import { aggregate, emptyCandles, findGaps, missingIn } from './candles.ts'
 import type { Candles } from './candles.ts'
+import type { PathBounds } from './evidence.ts'
+import { flipContext, pathBounds } from './evidence.ts'
 import { readClock, steadiness } from './analysis.ts'
 import type { ClockReading, ClockWindow } from './analysis.ts'
 import { PriceScale, formatPrice, holdRange, priceTicks } from './price.ts'
@@ -155,6 +157,8 @@ export class ChartModel {
   height = 0
   /** The newest candle stays in view while true. */
   follow = true
+  private pathCache: { version: number; at: number | null; bounds: PathBounds } | null = null
+  private measured: { start: number; end: number } | null = null
   private steadinessShown = false
 
   private readonly options: ModelOptions
@@ -201,6 +205,7 @@ export class ChartModel {
     this.view = { right: 0, msPerPx: this.intervalMs / START_SPACING }
     this.hovered = this.cursor = this.linkedTime = null
     this.highlights = []
+    this.measured = this.pathCache = null
     this.pointers.clear()
     this.series = series
     this.precision = precision
@@ -234,9 +239,14 @@ export class ChartModel {
     this.invalidate()
   }
 
-  setClosures(closures: readonly Closure[]): void {
+  setClosures(closures: readonly Closure[], sessionAligned = false): void {
     const rightUtc = this.clock.toUtc(this.view.right)
-    this.clock = new TradingClock(closures)
+    const saved = this.inspecting?.view
+    const savedUtc = saved && this.clock.toUtc(saved.right)
+    this.clock = new TradingClock(closures, sessionAligned)
+    this.pathCache = null
+    if (saved && savedUtc !== undefined) saved.right = this.clock.toAxis(savedUtc)
+    this.lateCache = null
     this.view.right = this.clock.toAxis(rightUtc)
     this.candleCache.clear()
     this.seenCache = null
@@ -415,7 +425,7 @@ export class ChartModel {
   private homeRight(): number | null {
     const last = this.series?.lastSlot
     if (last == null) return null
-    return this.clock.toAxis(floorTo(last, this.intervalMs) + this.intervalMs) + RIGHT_GAP * this.view.msPerPx
+    return this.clock.toAxis(this.clock.end(this.clock.bucket(last, this.intervalMs), this.intervalMs)) + RIGHT_GAP * this.view.msPerPx
   }
 
   private setFollow(on: boolean): void {
@@ -474,17 +484,17 @@ export class ChartModel {
     const series = this.series!
     const key = `${series.version}/${series.recordVersion}/${this.intervalMs}`
     if (this.lateCache?.key === key) return this.lateCache.starts
-    const atClose = series.valuesAtClose(this.intervalMs)
+    const atClose = series.valuesAtClose(this.intervalMs, this.clock)
     const starts = new Set<number>()
     const checked = new Set<number>()
     for (const changed of atClose.keys()) {
-      const start = floorTo(changed, this.intervalMs)
+      const start = this.clock.bucket(changed, this.intervalMs)
       if (checked.has(start)) continue
       checked.add(start)
       let then: BarValues | null = null
       let now: BarValues | null = null
       let absent = false
-      for (let slot = start; slot < start + this.intervalMs; slot += series.stepMs) {
+      for (let slot = start; slot < this.clock.end(start, this.intervalMs); slot += series.stepMs) {
         const current = series.valuesAt(slot)
         const before = atClose.get(slot)
         if (before === null) absent = true
@@ -503,7 +513,7 @@ export class ChartModel {
     const step = this.series!.stepMs
     return {
       start,
-      end: start + candles.intervalMs,
+      end: this.clock.end(start, candles.intervalMs),
       open: candles.o[i],
       high: candles.h[i],
       low: candles.l[i],
@@ -511,16 +521,16 @@ export class ChartModel {
       volume: candles.v[i],
       have: candles.have[i],
       expected: candles.have[i] + missingIn(candles, i, step, this.clock, now),
-      forming: start + candles.intervalMs > now,
+      forming: this.clock.end(start, candles.intervalMs) > now,
       final: candles.final[i],
       revised: this.lateStarts().has(start),
-      steady: steadiness(columns, step, candles.intervalMs, start),
+      steady: steadiness(columns, step, candles.intervalMs, start, this.clock),
     }
   }
 
   selected(): CandleInfo | null {
     if (this.pin === null || !this.series) return null
-    return this.info(this.candles(), this.columns(), floorTo(this.pin, this.intervalMs), this.horizon())
+    return this.info(this.candles(), this.columns(), this.clock.bucket(this.pin, this.intervalMs), this.horizon())
   }
 
   /** Of the visible candles that can be judged, how many depend on the starting minute. */
@@ -531,14 +541,40 @@ export class ChartModel {
       const { start, end } = this.visibleRange()
       const candles = this.candles()
       const columns = this.columns()
-      for (let i = lowerBound(candles.t, floorTo(start, this.intervalMs)); i < candles.t.length && candles.t[i] < end; i++) {
-        const s = steadiness(columns, this.series.stepMs, this.intervalMs, candles.t[i])
+      for (let i = lowerBound(candles.t, this.clock.bucket(start, this.intervalMs)); i < candles.t.length && candles.t[i] < end; i++) {
+        const s = steadiness(columns, this.series.stepMs, this.intervalMs, candles.t[i], this.clock)
         if (!s || s.read < 2) continue
         judged++
         if (s.agree < s.read) fragile++
       }
     }
     return { judged, fragile }
+  }
+
+  /** Compare a fixed offset with earlier observations. No scanned winners in the denominator. */
+  flipContext() {
+    if (!this.series || !this.inspecting || this.pin === null) return null
+    const start = this.clock.bucket(this.pin, this.intervalMs)
+    const shift = this.inspecting.k - (this.pin - start) / this.series.stepMs
+    return flipContext(this.columns(), this.candles().t, this.clock, this.series.stepMs, this.intervalMs, start, shift)
+  }
+
+  measurePath(start: number, end: number) {
+    if (!this.series) return null
+    const { version, stepMs } = this.series
+    const cached = this.pathCache
+    if (cached && cached.version === version && cached.at === this.seenAt &&
+        cached.bounds.start === start && cached.bounds.end === end) return { ...cached.bounds }
+    const bounds = pathBounds(this.columns(), this.clock, stepMs, start, end)
+    this.pathCache = { version, at: this.seenAt, bounds }
+    return { ...bounds }
+  }
+
+  setMeasurement(range: { start: number; end: number } | null): void {
+    if (range && (!Number.isFinite(range.start) || !Number.isFinite(range.end) || range.start >= range.end))
+      throw new RangeError('Expected an increasing time range')
+    this.measured = range && { ...range }
+    this.invalidate()
   }
 
   /** Closest earlier reversal of a completed visible candle. Search newest first and wrap. */
@@ -555,13 +591,13 @@ export class ChartModel {
     for (let j = 0; j < last - first; j++) {
       const i = first + (pivot - first - 1 - j + last - first) % (last - first)
       const t = times[i]
-      if (t + this.intervalMs > this.horizon()) continue
+      if (t + this.intervalMs > this.horizon() || this.clock.openTime(t, t + this.intervalMs) !== this.intervalMs) continue
       const base = indexOfSlot(bars.t, t)
       if (base < 0 || bars.t[base + n - 1] !== t + this.intervalMs - series.stepMs) continue
       const own = direction(bars.o[base], bars.c[base + n - 1])
       if (!own) continue
       for (let k = 1; k < n && k <= base; k++) {
-        if (bars.t[base - k] !== t - k * series.stepMs) break
+        if (bars.t[base - k] !== t - k * series.stepMs || this.clock.isClosed(bars.t[base - k])) break
         if (direction(bars.o[base - k], bars.c[base - k + n - 1]) === -own) return { start: t, k }
       }
     }
@@ -583,8 +619,8 @@ export class ChartModel {
   compare(): Comparison | null {
     const series = this.series
     if (this.pin === null || !series) return null
-    const start = floorTo(this.pin, this.intervalMs)
-    const at = start + this.intervalMs
+    const start = this.clock.bucket(this.pin, this.intervalMs)
+    const at = this.clock.end(start, this.intervalMs)
     const now = this.info(this.liveCandles(this.intervalMs), series.columns, start, this.marketNow)
     const base = { at, recordedSince: series.recordedSince, now }
     if (at > this.marketNow) return { ...base, status: 'forming', seen: null, changes: [] }
@@ -623,7 +659,7 @@ export class ChartModel {
   /** Pin the candle that contains `time`, or release the pin with null. */
   select(time: number | null): boolean {
     const next = time === null || !this.series ? null : floorTo(time, this.series.stepMs)
-    if (next !== null && indexOfSlot(this.liveCandles(this.intervalMs).t, floorTo(next, this.intervalMs)) < 0) return false
+    if (next !== null && indexOfSlot(this.liveCandles(this.intervalMs).t, this.clock.bucket(next, this.intervalMs)) < 0) return false
     if (this.inspecting && next !== this.pin) this.leaveInspection(next !== null)
     this.seenAt = null
     this.pin = next
@@ -648,6 +684,8 @@ export class ChartModel {
   /** Why Shift the Clock cannot open for the pinned candle, or null when it can. */
   clockBlocker(): string | null {
     if (!this.series || this.pin === null) return 'Select a candle first.'
+    const start = this.clock.bucket(this.pin, this.intervalMs)
+    if (this.clock.end(start, this.intervalMs) < start + this.intervalMs) return 'Short session-end candle. Choose a shorter interval to compare equal windows.'
     const n = this.intervalMs / this.series.stepMs
     if (n < 2) return 'This candle is already the smallest unit in the data. Choose a longer interval.'
     if (n > MAX_WINDOWS) return `This interval has ${n} possible starting points. Choose a shorter one.`
@@ -848,7 +886,7 @@ export class ChartModel {
     if (y > this.plotHeight || this.inspecting) return
     if (p.touch) this.setCursor(x, y)
     const bucket = this.bucketAt(x)
-    const same = bucket !== null && this.pin !== null && floorTo(this.pin, this.intervalMs) === bucket
+    const same = bucket !== null && this.pin !== null && this.clock.bucket(this.pin, this.intervalMs) === bucket
     if (double && bucket !== null) {
       if (!same) this.select(bucket)
       this.openClock()
@@ -927,9 +965,9 @@ export class ChartModel {
 
   private stepSelection(side: number): void {
     const t = this.liveCandles(this.intervalMs).t
-    const i = this.pin === null ? t.length - 1 : clamp(lowerBound(t, floorTo(this.pin, this.intervalMs)) + side, 0, t.length - 1)
+    const i = this.pin === null ? t.length - 1 : clamp(lowerBound(t, this.clock.bucket(this.pin, this.intervalMs)) + side, 0, t.length - 1)
     this.select(t[i])
-    const x = this.xOf(t[i] + this.intervalMs / 2)
+    const x = this.xOf(this.clock.center(t[i], this.intervalMs))
     if (x < 20) this.panTo(this.view.right + (x - 60) * this.view.msPerPx)
     else if (x > this.plotWidth - 20) this.panTo(this.view.right + (x - this.plotWidth + 60) * this.view.msPerPx)
   }
@@ -941,13 +979,13 @@ export class ChartModel {
 
   private bucketAt(x: number): number | null {
     if (!this.series) return null
-    const start = floorTo(this.timeAt(x), this.intervalMs)
+    const start = this.clock.bucket(this.timeAt(x), this.intervalMs)
     return indexOfSlot(this.candles().t, start) >= 0 ? start : null
   }
 
   private setCursor(x: number, y: number): void {
     this.cursor = { x, y }
-    const bucket = x <= this.plotWidth && this.series && !this.inspecting ? floorTo(this.timeAt(x), this.intervalMs) : null
+    const bucket = x <= this.plotWidth && this.series && !this.inspecting ? this.clock.bucket(this.timeAt(x), this.intervalMs) : null
     if (bucket !== this.hovered) {
       this.hovered = bucket
       this.options.emit?.('hover', bucket === null ? null : this.info(this.candles(), this.columns(), bucket, this.horizon()))
@@ -997,6 +1035,7 @@ export class ChartModel {
     if (this.inspecting) this.drawWindowBack(scene)
     this.drawSelection(scene)
     const perColumn = this.drawCandles(scene, candles, start, end)
+    if (this.measured && !this.inspecting && this.intervalMs === series.stepMs) this.drawDrop(scene, this.measured)
     if (this.seenAt !== null) this.drawAsSeen(scene, start)
     if (this.inspecting) this.drawWindowFront(scene)
     else this.drawLastPrice(scene)
@@ -1021,22 +1060,22 @@ export class ChartModel {
     for (let i = lowerBound(this.highlights, start - size); i < this.highlights.length && this.highlights[i] < end; i++) {
       const t = this.highlights[i]
       const x = this.xOf(t)
-      const width = Math.max(2, this.xOf(t + size) - x)
+      const width = Math.max(2, this.xOf(this.clock.end(t, size)) - x)
       marks.push(x, h - 6, width, 5, x + width / 2 - 1, 0, 2, 5)
     }
     if (marks.length) scene.push({ op: 'rect', tone: 'revised', data: marks })
     const c = this.cursor
     let bucket: number | null = null
     if (!c && this.linkedTime !== null) {
-      const x = this.xOf(this.linkedTime + size / 2)
+      const x = this.xOf(this.clock.center(this.linkedTime, size))
       if (x >= 0 && x <= w) {
         bucket = this.linkedTime
         scene.push({ op: 'line', tone: 'cross', width: 1, dash: 3, data: [x, 0, x, h] })
       }
     }
     if (c && c.x >= 0 && c.x <= w && c.y >= 0 && c.y <= h) {
-      bucket = floorTo(this.timeAt(c.x), size)
-      const x = this.xOf(bucket + size / 2)
+      bucket = this.clock.bucket(this.timeAt(c.x), size)
+      const x = this.xOf(this.clock.center(bucket, size))
       scene.push({ op: 'line', tone: 'cross', width: 1, dash: 3, data: [x, 0, x, h, 0, c.y, w, c.y] })
       this.tag(scene, clamp(c.y, 10, h - 10), formatPrice(this.scale.price(c.y), this.precision), 'label')
       const label = `${formatDay(bucket, this.offset)}  ${formatClock(bucket, this.offset)}`
@@ -1057,7 +1096,7 @@ export class ChartModel {
         widest: this.scale.range.max,
         width: w,
         measure: this.options.measure,
-        offline: bucket !== null && this.isOffline(bucket, bucket + size),
+        offline: bucket !== null && this.isOffline(bucket, this.clock.end(bucket, size)),
       }))
     }
     return scene
@@ -1077,7 +1116,7 @@ export class ChartModel {
     let low = Infinity
     let high = -Infinity
     const scan = (set: Candles): void => {
-      for (let i = lowerBound(set.t, floorTo(start, set.intervalMs)); i < set.t.length && set.t[i] < end; i++) {
+      for (let i = lowerBound(set.t, this.clock.bucket(start, set.intervalMs)); i < set.t.length && set.t[i] < end; i++) {
         if (set.l[i] < low) low = set.l[i]
         if (set.h[i] > high) high = set.h[i]
       }
@@ -1113,24 +1152,52 @@ export class ChartModel {
   }
 
   private drawSelection(scene: Scene): void {
+    if (this.measured && !this.inspecting) {
+      const x = this.xOf(this.measured.start)
+      const y = this.xOf(this.measured.end)
+      scene.push({ op: 'rect', tone: 'veil', data: [x, 0, y - x, this.plotHeight] })
+      scene.push({ op: 'line', tone: 'cross', width: 1, dash: 3, data: [x, 0, x, this.plotHeight, y, 0, y, this.plotHeight] })
+      return
+    }
     if (this.pin === null) return
     const size = this.inspecting ? this.series!.stepMs : this.intervalMs
-    const start = floorTo(this.pin, size)
+    const start = this.clock.bucket(this.pin, size)
     const x = this.xOf(start)
-    scene.push({ op: 'rect', tone: 'veil', data: [x, 0, Math.max(1, this.xOf(start + size) - x), this.plotHeight] })
+    scene.push({ op: 'rect', tone: 'veil', data: [x, 0, Math.max(1, this.xOf(this.clock.end(start, size)) - x), this.plotHeight] })
+  }
+
+  /** Mark minute extremes only at native resolution. The dashed chord is a measurement. */
+  private drawDrop(scene: Scene, { start, end }: { start: number; end: number }): void {
+    const step = this.series!.stepMs
+    if (start % step || end % step || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return
+    const { peakTime, troughTime, minimum, maximum } = this.measurePath(start, end)!
+    if (peakTime === null || troughTime === null || maximum === null) return
+    const x1 = this.xOf(peakTime + step / 2), x2 = this.xOf(troughTime + step / 2)
+    if (x2 < 0 || x1 > this.plotWidth) return
+    const bars = this.columns()
+    const y1 = this.scale.y(bars.h[indexOfSlot(bars.t, peakTime)])
+    const y2 = this.scale.y(bars.l[indexOfSlot(bars.t, troughTime)])
+    scene.push({ op: 'line', tone: 'bracket', width: 1.5, dash: 4, data: [x1, y1, x2, y2] })
+    scene.push({ op: 'rect', tone: 'bracket', data: [x1 - 4, y1 - 4, 8, 8, x2 - 4, y2 - 4, 8, 8] })
+    const s = (maximum === minimum ? 'Drop ' : 'Up to ') + (maximum * 100).toFixed(2) + '%'
+    const width = this.options.measure(s, 'strong') + 16
+    const x = (x1 + x2) / 2, y = (y1 + y2) / 2
+    if (x < 0 || x > this.plotWidth || y < 14 || y > this.plotHeight - 14 || width > this.plotWidth) return
+    const left = clamp(x - width / 2, 0, this.plotWidth - width)
+    scene.push({ op: 'rect', tone: 'label', data: [left, y - 11, width, 22] })
+    scene.push({ op: 'text', tone: 'labelText', face: 'strong', align: 'center', items: [{ x: left + width / 2, y, s }] })
   }
 
   private drawCandles(scene: Scene, candles: Candles, start: number, end: number): number {
     const size = candles.intervalMs
     const spacing = size / this.view.msPerPx
-    const from = lowerBound(candles.t, floorTo(start, size))
+    const from = lowerBound(candles.t, this.clock.bucket(start, size))
     if (spacing < 1.6) return this.drawDense(scene, candles, from, end, spacing)
 
     const step = this.series!.stepMs
     const columns = this.columns()
     const now = this.horizon()
     const late = this.seenAt === null && !this.inspecting ? this.lateStarts() : null
-    const width = Math.max(1, Math.min(spacing * 0.74, spacing - 1))
     const batches = new Map<string, CandleBatch>()
     const marks: number[] = []
     for (let i = from; i < candles.t.length && candles.t[i] < end; i++) {
@@ -1140,13 +1207,16 @@ export class ChartModel {
       let style: CandleStyle = 'solid'
       if (size > step && missingIn(candles, i, step, this.clock, now) > 0) style = 'partial'
       else if (this.steadinessShown && !this.inspecting) {
-        const s = steadiness(columns, step, size, t)
+        const s = steadiness(columns, step, size, t, this.clock)
         if (s && s.agree < s.read) style = 'hollow'
       }
       const tone = dirTone(direction(o, c))
-      let batch = batches.get(tone + style)
-      if (!batch) batches.set(tone + style, (batch = { op: 'candles', tone, style, width, data: [] }))
-      const x = this.xOf(t) + spacing / 2
+      const span = (this.clock.end(t, size) - t) / this.view.msPerPx
+      const width = Math.max(1, Math.min(span * 0.74, span - 1))
+      const key = tone + style + (span === spacing ? '' : width)
+      let batch = batches.get(key)
+      if (!batch) batches.set(key, (batch = { op: 'candles', tone, style, width, data: [] }))
+      const x = this.xOf(t) + span / 2
       batch.data.push(x, this.scale.y(candles.h[i]), this.scale.y(Math.max(o, c)), this.scale.y(Math.min(o, c)), this.scale.y(candles.l[i]))
       if (late?.has(t)) marks.push(x - 2, this.plotHeight - 7, 4, 4)
     }
@@ -1158,7 +1228,6 @@ export class ChartModel {
   /** Several candles share a pixel column. Merge them exactly, keeping every high and low. */
   private drawDense(scene: Scene, candles: Candles, from: number, end: number, spacing: number): number {
     const batches: Record<'up' | 'down' | 'flat', number[]> = { up: [], down: [], flat: [] }
-    const half = candles.intervalMs / 2
     let column = NaN
     let merged: BarValues | null = null
     const flush = (): void => {
@@ -1167,7 +1236,7 @@ export class ChartModel {
       batches[dirTone(direction(o, c))].push(column + 0.5, this.scale.y(h), this.scale.y(Math.max(o, c)), this.scale.y(Math.min(o, c)), this.scale.y(l))
     }
     for (let i = from; i < candles.t.length && candles.t[i] < end; i++) {
-      const x = Math.floor(this.xOf(candles.t[i] + half))
+      const x = Math.floor(this.xOf(this.clock.center(candles.t[i], candles.intervalMs)))
       if (x !== column) {
         flush()
         column = x
@@ -1195,11 +1264,11 @@ export class ChartModel {
     const now = this.liveCandles(size)
     const seen = this.candles(size)
     const boxes: number[] = []
-    for (let i = lowerBound(now.t, floorTo(start, size)); i < now.t.length && now.t[i] < at; i++) {
+    for (let i = lowerBound(now.t, this.clock.bucket(start, size)); i < now.t.length && now.t[i] < at; i++) {
       const j = indexOfSlot(seen.t, now.t[i])
       if (j >= 0 && seen.o[j] === now.o[i] && seen.h[j] === now.h[i] && seen.l[j] === now.l[i] && seen.c[j] === now.c[i]) continue
       const left = this.xOf(now.t[i])
-      const right = this.xOf(now.t[i] + size)
+      const right = this.xOf(this.clock.end(now.t[i], size))
       const top = this.scale.y(now.h[i]) - 3
       const bottom = this.scale.y(now.l[i]) + 3
       boxes.push(left, top, right, top, right, top, right, bottom, right, bottom, left, bottom, left, bottom, left, top)

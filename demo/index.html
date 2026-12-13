@@ -56,6 +56,11 @@
         </div>
         <p id="cause"></p>
       </div>
+      <div id="baseline" hidden>
+        <div class="base-title"><strong>How often does it flip?</strong><button id="method" aria-label="How the comparison works" aria-haspopup="dialog">?</button></div>
+        <div class="metric"><span id="history-label"></span><b id="history-value"></b></div>
+        <div class="metric"><span>Random walk</span><b id="random-value"></b></div>
+      </div>
     </aside>
   </main>
   <section class="inspect" aria-label="Selected candle">
@@ -67,6 +72,14 @@
     <div class="actions" id="actions"></div>
   </section>
 
+  <dialog id="method-dialog" aria-labelledby="method-heading">
+    <h2 id="method-heading">How often does it flip?</h2>
+    <p id="method-result"></p>
+    <p>We apply the same shift to earlier candles. We count only complete, published pairs that finish before both windows on screen. An opposite direction counts as a flip. A flat move does not.</p>
+    <p>The random walk assumes independent, normally distributed price changes with no drift and constant variance. The more minutes the two windows share, the more often their directions agree.</p>
+    <p>Find a flip deliberately selects a reversal. The windows may overlap, so these rates are descriptive. They cannot predict the next move.</p>
+    <form method="dialog"><button class="main">Got it</button></form>
+  </dialog>
   <script type="module" src="/main.js"></script>
 </body>
 </html>

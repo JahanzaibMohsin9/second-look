@@ -10,6 +10,7 @@ document.documentElement.dataset.theme = theme
 
 const chart = createChart(document.getElementById('chart')!, { interval: params.get('interval') ?? '15m', theme, wheel: 'modifier' })
 let feed: Feed | null = null
+const lifetime = new AbortController()
 
 // Flutter's webview_flutter injects a channel object. Browsers use the parent frame.
 const channel = (window as { SecondLook?: { postMessage(text: string): void } }).SecondLook
@@ -28,7 +29,9 @@ const onMessage = (event: MessageEvent): void => {
     if (type === 'setInterval') chart.setInterval(String(value))
     else if (type === 'select') chart.select(value === null ? null : Number(value))
     else if (type === 'destroy') {
+      lifetime.abort()
       feed?.stop()
+      feed = null
       chart.destroy()
       removeEventListener('message', onMessage)
     }
@@ -38,8 +41,11 @@ const onMessage = (event: MessageEvent): void => {
 }
 addEventListener('message', onMessage)
 
-fetchHistory(symbol).then((page) => {
+fetchHistory(symbol, { signal: lifetime.signal }).then((page) => {
+  if (lifetime.signal.aborted) return
   feed = new Feed(chart.setSeries({ id: symbol, precision: page.precision }), symbol, (state) => tell({ type: 'state', link: state.link }))
   feed.start(page)
   tell({ type: 'ready', symbol })
-}).catch((error: Error) => tell({ type: 'error', message: error.message }))
+}).catch((error: Error) => {
+  if (!lifetime.signal.aborted) tell({ type: 'error', message: error.message })
+})

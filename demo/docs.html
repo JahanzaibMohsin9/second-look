@@ -27,6 +27,11 @@
   <h2>Why a candle flips</h2>
   <p>A candle measures close minus open. Moving the window one minute earlier can include a surge at the start and remove a fall at the end. For the 12 December BTC/USD example, the lower opening price adds 75.52 to the measured move. The higher close adds 10.45. Together they turn −73.51 into +12.46.</p>
   <p>Each alternative contains the pinned minute. The windows overlap. Their colors describe sensitivity to timing and cannot predict the next price. Our <a href="https://github.com/JahanzaibMohsin9/second-look/blob/main/scripts/sensitivity.mjs">random price experiment</a> produced a similar reversal rate.</p>
+  <h2>How often would it flip by chance?</h2>
+  <p>Find a flip deliberately selects an exception. For context, the panel applies the exact shift you chose to as many as 200 earlier starts in loaded history. Both windows must finish before either selected window begins. We exclude gaps, closures and provisional bars. Flat pairs count in the denominator only.</p>
+  <p>A one-minute shift leaves 14 of 15 minutes in common. With independent normal price changes, zero drift and constant variance, that overlap gives a correlation of 14/15. The chance of opposite signs is <code>acos(14/15) / π</code>, about 11.7% by <a href="https://www.cs.dartmouth.edu/~deepc/LecNotes/Appx/11b.%20SDP%20-%20Goemans-Williamson.pdf#page=7">Sheppard’s formula</a>. Searching all starting minutes gives many more chances to disagree. Adjacent pairs can overlap. Treat the sample as descriptive.</p>
+  <h2>How far did the price fall?</h2>
+  <p>Choose <strong>Measure</strong> and select two candles. The endpoints stay fixed in UTC as the display interval changes. Return compares the first open with the final close. Maximum drawdown tracks the biggest percentage fall from an earlier peak. For a minute with an unknown order of extremes, low first gives the smallest possible drawdown and high first gives the largest. We show both if they differ. A missing trading minute makes drawdown unknown. <strong>Inspect drop</strong> locates the largest possible fall.</p>
   <h2>Use your own data</h2>
   <pre>&lt;div id="chart" style="height:340px"&gt;&lt;/div&gt;
 &lt;script type="module"&gt;
@@ -39,6 +44,7 @@
   // When the host unmounts, stop its feed and call chart.destroy()
 &lt;/script&gt;</pre>
   <p>Use UTC milliseconds and decimal prices. Supply minute bars in any order. Use <code>patchHistory</code> for corrections and supply increasing revisions when available. The <a href="/harness">editable harness</a> also demonstrates iframe and plain script integration.</p>
+  <p>Use <code>series.setClosures(ranges, 'session')</code> for stock sessions. Include the closure ending at the first open. The chart starts each hour at the opening minute and shortens the last candle at the bell. UTC remains the default.</p>
   <h2>From a price to a pixel</h2>
   <table><tbody>
     <tr><th>Relay</th><td>Holds credentials, sequences arrivals, replays disconnects and requests published bars. Sequence within a tied timestamp describes receipt order only.</td></tr>

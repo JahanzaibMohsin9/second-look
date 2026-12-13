@@ -2,7 +2,8 @@
 
 A small candlestick chart library, written from scratch, that answers one extra question: **how much of this candle came from the market, and how much came from the way it was drawn?**
 
-**Live demo: https://jahan-charts.duckdns.org** (no login)
+**Live demo: https://jahan-charts.duckdns.org** (no login)<br>
+**The same chart in Flutter: https://jahan-charts.duckdns.org/flutter/**
 
 ![A 15-minute BTC/USD candle opened into its minutes](docs/images/clock.png)
 
@@ -12,8 +13,8 @@ On 12 December 2026, the 21:45 candle of BTC/USD on Binance fell by 73.51. Start
 |---|---|
 | Size | 18.7 KiB gzipped, no runtime dependencies |
 | Core | TypeScript, compiled with browser types switched off |
-| Flutter | Data engine and painter ported, checked against 60 shared cases |
-| Tests | 39 in Node, 63 in Flutter, 7 in your own browser |
+| Flutter | A complete port with a live app for Android, web and Windows. No WebView |
+| Tests | 39 in Node, 71 in Flutter, 7 in your own browser |
 
 ## What it does that others do not
 
@@ -83,15 +84,29 @@ You supply one-minute bars. Longer candles are built from them. Times are UTC mi
 src/core    data, time, prices, gestures, layout. No browser types.
    |        produces a list of drawing operations (6 kinds)
 src/web     Canvas painter, input, sizing, cleanup
-flutter     the same data rules in Dart, and a CustomPainter for the same 6 operations
+flutter     the same core in Dart, a painter for the same 6 operations, a widget and an app
 server      relay: holds the API key, numbers events, repairs bars. Optional.
 demo        the pages. They only use the public interface.
 fixtures    cases that the TypeScript and Dart versions must both reproduce
 ```
 
-The core never draws and never reads a clock. It receives events and returns something like "a line from here to here in the grid colour". A new platform needs a painter for six operations and has to forward touches. [`flutter/test/goldens`](flutter/test/goldens) holds pictures that Flutter painted from layouts the TypeScript core produced.
+The core never draws and never reads a clock. It receives events and returns something like "a line from here to here in the grid colour". A new platform needs a painter for six operations and has to forward touches.
 
-The Flutter package covers data, candles, Shift the Clock, scales and painting. Gestures and layout are not ported yet.
+### In Flutter
+
+```dart
+final chart = SecondLookController(interval: const Duration(minutes: 15));
+chart.setSeries(precision: 2);
+chart.setHistory(bars);
+chart.push(time: time, price: price, seq: seq);
+
+SecondLookChart(controller: chart)   // the widget
+chart.dispose();
+```
+
+`flutter/lib` is the chart and `flutter/example` is the live app. To prove that the port behaves the same, the TypeScript chart records a session: drags, pinches, scrolling, live prices, a lost minute, a disconnect, corrections and Shift the Clock. The Dart chart replays it and has to produce the same 128 pictures, number for number (`fixtures/session.json`). Both also run the same 60 damaged feeds.
+
+Not in the Flutter version: the Chaos Lab, the harness page, and spoken descriptions of single candles.
 
 Reasons and rejected ideas are in [docs/DECISIONS.md](docs/DECISIONS.md).
 
@@ -110,7 +125,8 @@ npm start                # http://localhost:8787
 npm test                 # 39 tests
 npm run check            # types, including the core without browser types
 node scripts/soak.mjs    # follow live data through forced disconnects
-cd flutter && flutter test
+cd flutter && flutter test                  # 67 tests
+cd example && flutter test && flutter run   # 4 tests, then the live app
 ```
 
 `docker compose up --build` runs the relay behind Caddy. Set `SITE` to your domain for automatic HTTPS.
@@ -125,6 +141,7 @@ On a Windows desktop in Chromium. Run the same checks on [the harness page](http
 | Pan and zoom across them, 95th percentile of work per frame | 1.3 ms |
 | About 1,000 live prices per second, 95th percentile | 0.9 ms |
 | Create, use and destroy 200 charts | 0 listeners, frames, timers or observers left |
+| 27 minutes of live BTC/USD through 25 forced disconnects (459 seconds offline) | Every finished minute equal to the published one |
 
 ## Limits
 

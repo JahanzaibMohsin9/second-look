@@ -1,7 +1,7 @@
 /** The whole build: three bundles, type declarations and the demo pages. */
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 
 process.chdir(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
@@ -28,6 +28,10 @@ await build({
 })
 for (const f of readdirSync('demo')) if (!f.endsWith('.ts')) cpSync(`demo/${f}`, `public/${f}`, { recursive: true })
 cpSync('dist', 'public/lib', { recursive: true })
+// The Flutter app is optional here, because building it needs the Flutter SDK.
+const app = 'flutter/example/build'
+if (existsSync(`${app}/web`)) cpSync(`${app}/web`, 'public/flutter', { recursive: true })
+if (existsSync(`${app}/app/outputs/flutter-apk/app-release.apk`)) cpSync(`${app}/app/outputs/flutter-apk/app-release.apk`, 'public/flutter/second-look.apk')
 
 for (const f of ['second-look.js', 'second-look.core.js', 'second-look.global.js']) {
   const code = readFileSync(`dist/${f}`)

@@ -47,7 +47,7 @@ test('market hours follow New York through clock changes, weekends and holidays'
 })
 
 test('the cases shared with Flutter still describe this code', () => {
-  const read = (): string => ['core', 'scenes'].map((f) => readFileSync(new URL(`../fixtures/${f}.json`, import.meta.url), 'utf8')).join()
+  const read = (): string => ['core', 'scenes', 'session'].map((f) => readFileSync(new URL(`../fixtures/${f}.json`, import.meta.url), 'utf8')).join()
   const before = read()
   execFileSync(process.execPath, ['scripts/fixtures.mjs'], { cwd: new URL('..', import.meta.url) })
   assert.equal(read() === before, true, 'fixtures changed, review them and run the Flutter tests')

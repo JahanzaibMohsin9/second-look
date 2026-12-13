@@ -12,3 +12,4 @@ build/
 .deploy.tgz
 .claude/
 PLAN.md
+failures/

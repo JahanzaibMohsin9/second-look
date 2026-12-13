@@ -48,13 +48,21 @@ Measured on the real feed before writing the relay:
 
 **Two canvases.** Moving the crosshair redraws only the top one.
 
-**The core returns drawing operations.** I first considered an interface with methods such as `drawLine`. A list is easier: it can be tested without a browser, saved as a file and painted by Flutter. That is how the Flutter pictures in this repository were made.
+**The core returns drawing operations.** I first considered an interface with methods such as `drawLine`. A list is easier: it can be tested without a browser, saved as a file and painted by Flutter. That is also how the Flutter version is checked.
 
 **One frame per screen refresh at most.** Any number of messages between two frames costs one drawing. When nothing changes, nothing runs.
 
 **The price axis does not react to every tick.** It grows at once when a candle would be cut off, and shrinks only when the data fills less than 55% of the height.
 
 **Resizing paints in the same step.** Changing a canvas's size clears it. Waiting for the next frame would show one empty frame.
+
+## Flutter
+
+**A port, not a WebView.** Wrapping the web page would have taken ten minutes and proved nothing about the design. The Dart core is written by hand and follows the same files.
+
+**Recorded sessions instead of matching tests.** Writing every test twice lets both versions be wrong in different ways. Instead the TypeScript chart records 128 pictures from one long session, and the Dart chart must reproduce them. To check that this can fail, I broke the Dart code on purpose in eight places. Half of the errors were not noticed at first, so the session was extended until all of them were.
+
+**What did not carry over directly.** JavaScript rounds halves up and Dart rounds them away from zero. Dart on the web has no 64-bit integers. Text widths come from a different engine, so the core asks its host for them. Flutter lays out and paints in one pass, so events wait for a safe moment before they rebuild anything.
 
 ## Cleanup
 
@@ -69,6 +77,5 @@ Every listener, frame request, timer and observer is created through one small c
 
 ## Next
 
-- Port gestures and layout to Dart. The rules are in one file, `src/core/model.ts`.
 - Keep the As seen record on the server, so that it survives a reload.
 - Pre- and post-market hours for stocks.

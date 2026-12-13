@@ -78,8 +78,8 @@ function scheduleRepair() {
 
 // ---------------------------------------------------------------- http
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ts': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' }
-const PAGES = { '/': 'index.html', '/lab': 'lab.html', '/harness': 'harness.html', '/embed': 'embed.html', '/docs': 'docs.html' }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ts': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.apk': 'application/vnd.android.package-archive' }
+const PAGES = { '/': 'index.html', '/lab': 'lab.html', '/harness': 'harness.html', '/embed': 'embed.html', '/flutter/': 'flutter/index.html' }
 
 const visitors = new Map()
 setInterval(() => visitors.clear(), 60_000).unref()

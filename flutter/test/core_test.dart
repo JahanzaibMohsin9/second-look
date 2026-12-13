@@ -13,8 +13,8 @@ void main() {
   for (final c in (fixtures['cases'] as List).cast<Map<String, dynamic>>()) {
     test('matches the TypeScript core, feed ${c['seed']}', () {
       final interval = c['intervalMs'] as int;
-      final closures = [for (final x in c['closures']) Closure(x['start'], x['end'])];
-      final series = Series(c['stepMs'])..merge([for (final r in c['history']) bar(r)]);
+      final clock = TradingClock([for (final x in c['closures']) Closure(x['start'], x['end'])]);
+      final series = Series(c['stepMs'])..reset([for (final r in c['history']) bar(r)]);
       for (final e in c['events']) {
         if (e[0] == 'q') {
           series.quote(Quote(e[1], e[2], e[3], e[4]));
@@ -23,16 +23,17 @@ void main() {
         }
       }
       final expected = c['expect'] as Map<String, dynamic>;
+      final bars = series.data.bars;
       expect({
-        't': series.times,
-        'o': [for (final b in series.bars) b.o],
-        'h': [for (final b in series.bars) b.h],
-        'l': [for (final b in series.bars) b.l],
-        'c': [for (final b in series.bars) b.c],
-        'final': [for (final b in series.bars) b.isFinal],
+        't': series.data.t,
+        'o': [for (final b in bars) b.o],
+        'h': [for (final b in bars) b.h],
+        'l': [for (final b in bars) b.l],
+        'c': [for (final b in bars) b.c],
+        'final': [for (final b in bars) b.isFinal],
       }, expected['bars']);
 
-      final candles = aggregate(series, interval, closures);
+      final candles = (Candles(interval)..rebuild(series.data, series.stepMs, clock)).list;
       expect({
         't': [for (final b in candles) b.t],
         'o': [for (final b in candles) b.o],
@@ -44,21 +45,21 @@ void main() {
       }, expected['candles']);
 
       for (final k in expected['clocks']) {
-        final r = readClock(series, interval, closures, k['pin'], c['now']);
+        final r = readClock(series.data, series.stepMs, interval, clock, k['pin'], c['now']);
         expect([r.standard, r.up, r.down, r.flat, r.unknown], [k['standard'], k['up'], k['down'], k['flat'], k['unknown']]);
         expect([for (final w in r.windows) [w.start, w.status.name, w.o, w.h, w.l, w.c]], k['windows']);
       }
       expect([
         for (final b in candles)
-          switch (steadiness(series, interval, b.t)) { null => null, final s => [s.read, s.agree] }
+          switch (steadiness(series.data, series.stepMs, interval, b.t)) { null => null, final s => [s.read, s.agree] }
       ], expected['steadiness']);
     });
   }
 
   test('price scales, ticks and labels match', () {
     for (final s in (fixtures['scales'] as List).cast<Map<String, dynamic>>()) {
-      final scale = PriceScale.fit(s['low'], s['high'], (s['height'] as num).toDouble());
-      expect(scale.min, closeTo(s['min'], 1e-6));
+      final scale = PriceScale(holdRange(null, s['low'], s['high'], 8), (s['height'] as num).toDouble());
+      expect(scale.range.min, closeTo(s['min'], 1e-6));
       expect(scale.y(s['low']), closeTo(s['y'], 1e-6));
       final ticks = scale.ticks(46);
       expect(ticks, s['ticks']);

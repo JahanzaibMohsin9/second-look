@@ -4,3 +4,7 @@ public
 .env
 .git
 .claude
+flutter/**/.dart_tool
+flutter/example/build/windows
+flutter/example/build/app/intermediates
+flutter/build

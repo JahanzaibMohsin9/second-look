@@ -6,6 +6,7 @@ COPY tsconfig*.json ./
 COPY scripts scripts
 COPY src src
 COPY demo demo
+COPY flutter flutter
 RUN npm run build
 
 FROM node:24-alpine
